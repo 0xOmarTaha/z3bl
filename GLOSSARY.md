@@ -9,7 +9,7 @@ A pre-code, early-stage user who submits an **Idea Brief** to evaluate a busines
 _Avoid_: User, client, entrepreneur
 
 **Idea Brief**:
-A structured one-page summary of a startup concept (problem, target customer, monetization model, rough budget, and timeline) submitted by a **Founder** for evaluation.
+A structured one-page summary of a startup concept (business type, problem, target customer, monetization model, rough budget, and timeline) submitted by a **Founder** for evaluation.
 _Avoid_: Prompt, pitch, input
 
 **Board**:
