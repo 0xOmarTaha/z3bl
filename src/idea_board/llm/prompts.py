@@ -49,7 +49,7 @@ Dimension descriptors:
 
 def format_brief_context(brief: IdeaBrief) -> str:
     """Serialize an IdeaBrief cleanly for LLM prompts."""
-    return json.dumps(brief.model_dump(mode="json"), indent=2)
+    return json.dumps(brief.model_dump(mode="json"), separators=(",", ":"))
 
 
 def format_search_snippets(snippets: list[SearchResult]) -> str:
@@ -67,7 +67,7 @@ def format_search_snippets(snippets: list[SearchResult]) -> str:
             }
             for s in snippets
         ],
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -144,8 +144,8 @@ def build_cfo_extraction_messages(
             "role": "user",
             "content": (
                 f"Idea Brief:\n{format_brief_context(brief)}\n\n"
-                f"CTO Report:\n{cto_report.model_dump_json(indent=2)}\n\n"
-                f"CMO Report:\n{cmo_report.model_dump_json(indent=2)}\n\n"
+                f"CTO Report:\n{cto_report.model_dump_json()}\n\n"
+                f"CMO Report:\n{cmo_report.model_dump_json()}\n\n"
                 f"Search Results:\n{format_search_snippets(snippets)}"
             ),
         },
@@ -169,7 +169,7 @@ def build_cfo_interpretation_messages(
             "role": "user",
             "content": (
                 f"Idea Brief:\n{format_brief_context(brief)}\n\n"
-                f"Deterministic Financial Model:\n{financial_model.model_dump_json(indent=2)}"
+                f"Deterministic Financial Model:\n{financial_model.model_dump_json()}"
             ),
         },
     ]
@@ -196,17 +196,17 @@ def build_critic_messages(
                 "trigger an Unjustified Critical Assumption Veto. Only material Assumptions lacking "
                 "a non-empty proxy/rationale (including downgraded unverified Sourced Claims with no "
                 "fallback rationale) that feed a CFO input or core feasibility conclusion qualify.\n"
-                "3. Set every new Veto status='OPEN'. Keep audit_summary and descriptions concise (1-2 sentences each)."
+                "3. Set every new Veto status='OPEN'. Emit at most 3 concise challenges and only genuine Blocker Vetoes (1 sentence per description/question/audit_summary)."
             ),
         },
         {
             "role": "user",
             "content": (
                 f"Idea Brief:\n{format_brief_context(brief)}\n\n"
-                f"CTO:\n{cto_report.model_dump_json(indent=2)}\n\n"
-                f"CMO:\n{cmo_report.model_dump_json(indent=2)}\n\n"
-                f"CFO:\n{cfo_report.model_dump_json(indent=2)}\n\n"
-                f"Financial Model:\n{financial_model.model_dump_json(indent=2)}"
+                f"CTO:\n{cto_report.model_dump_json()}\n\n"
+                f"CMO:\n{cmo_report.model_dump_json()}\n\n"
+                f"CFO:\n{cfo_report.model_dump_json()}\n\n"
+                f"Financial Model:\n{financial_model.model_dump_json(exclude={'computed_claims'})}"
             ),
         },
     ]
@@ -228,7 +228,7 @@ def build_rebuttal_messages(
         else ""
     )
     fm_block = (
-        f"\n\nRecomputed Deterministic Financial Model:\n{financial_model.model_dump_json(indent=2)}"
+        f"\n\nRecomputed Deterministic Financial Model:\n{financial_model.model_dump_json()}"
         if role == "cfo" and financial_model is not None
         else ""
     )
@@ -246,8 +246,8 @@ def build_rebuttal_messages(
             "role": "user",
             "content": (
                 f"Idea Brief:\n{format_brief_context(brief)}\n\n"
-                f"Your Prior Report:\n{prior_report.model_dump_json(indent=2)}\n\n"
-                f"Critic Review:\n{critic_review.model_dump_json(indent=2)}\n\n"
+                f"Your Prior Report:\n{prior_report.model_dump_json()}\n\n"
+                f"Critic Review:\n{critic_review.model_dump_json()}\n\n"
                 f"Search Results:\n{format_search_snippets(snippets)}"
                 f"{fm_block}"
             ),
@@ -277,11 +277,11 @@ def build_critic_reeval_messages(
             "role": "user",
             "content": (
                 f"Idea Brief:\n{format_brief_context(brief)}\n\n"
-                f"Prior Critic Review:\n{prior_review.model_dump_json(indent=2)}\n\n"
-                f"Updated CTO:\n{cto_report.model_dump_json(indent=2)}\n\n"
-                f"Updated CMO:\n{cmo_report.model_dump_json(indent=2)}\n\n"
-                f"Updated CFO:\n{cfo_report.model_dump_json(indent=2)}\n\n"
-                f"Updated Financial Model:\n{financial_model.model_dump_json(indent=2)}"
+                f"Prior Critic Review:\n{prior_review.model_dump_json()}\n\n"
+                f"Updated CTO:\n{cto_report.model_dump_json()}\n\n"
+                f"Updated CMO:\n{cmo_report.model_dump_json()}\n\n"
+                f"Updated CFO:\n{cfo_report.model_dump_json()}\n\n"
+                f"Updated Financial Model:\n{financial_model.model_dump_json(exclude={'computed_claims'})}"
             ),
         },
     ]
@@ -301,7 +301,7 @@ def build_neutral_judge_messages(
             "role": "system",
             "content": (
                 "You are the Neutral Judge on an Idea Evaluation Board. "
-                "Score the four dimensions objectively using the exact 4-anchor rubric below, keeping each rationale to 1-2 concise sentences.\n\n"
+                "Score the four dimensions objectively using the exact 4-anchor rubric below, keeping each dimension rationale to 1 concise sentence.\n\n"
                 f"{JUDGE_RUBRIC_TEXT}"
             ),
         },
@@ -309,11 +309,11 @@ def build_neutral_judge_messages(
             "role": "user",
             "content": (
                 f"Idea Brief:\n{format_brief_context(brief)}\n\n"
-                f"CTO:\n{cto_report.model_dump_json(indent=2)}\n\n"
-                f"CMO:\n{cmo_report.model_dump_json(indent=2)}\n\n"
-                f"CFO:\n{cfo_report.model_dump_json(indent=2)}\n\n"
-                f"Financial Model:\n{financial_model.model_dump_json(indent=2)}\n\n"
-                f"Critic Review:\n{critic_review.model_dump_json(indent=2)}"
+                f"CTO:\n{cto_report.model_dump_json()}\n\n"
+                f"CMO:\n{cmo_report.model_dump_json()}\n\n"
+                f"CFO:\n{cfo_report.model_dump_json()}\n\n"
+                f"Financial Model:\n{financial_model.model_dump_json(exclude={'computed_claims'})}\n\n"
+                f"Critic Review:\n{critic_review.model_dump_json()}"
             ),
         },
     ]
@@ -350,8 +350,8 @@ def build_ceo_messages(
                 f"Final Verdict: {final_verdict}\n"
                 f"Standing Veto Reasons: {json.dumps(veto_cap_reasons)}\n"
                 f"Defaulted Inputs to Validate: {json.dumps(defaulted_inputs)}\n"
-                f"Financial Model:\n{financial_model.model_dump_json(indent=2)}\n\n"
-                f"Critic Review:\n{critic_review.model_dump_json(indent=2)}"
+                f"Financial Model:\n{financial_model.model_dump_json(exclude={'computed_claims'})}\n\n"
+                f"Critic Review:\n{critic_review.model_dump_json()}"
             ),
         },
     ]

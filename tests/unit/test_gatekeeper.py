@@ -131,3 +131,44 @@ def test_validate_financial_inputs_downgrades_unlisted_sourced_input() -> None:
     assert validated[0].source_url is None
     assert validated[1].provenance == InputProvenance.SOURCED
     assert validated[1].source_url == "https://example.com/real"
+
+
+def test_domain_models_normalize_llm_enum_and_literal_casing() -> None:
+    from idea_board.domain.models import (
+        Blocker,
+        BlockerCategory,
+        Challenge,
+        DimensionScore,
+        SpecialistReport,
+        Veto,
+    )
+
+    claim = Claim(
+        statement="Verified pricing.",
+        evidence_type="sourced",  # type: ignore[arg-type]
+        confidence="low",  # type: ignore[arg-type]
+        source_url="https://example.com/p",
+    )
+    assert claim.evidence_type == "SOURCED"
+    assert claim.confidence == "LOW"
+
+    report = SpecialistReport(role="CMO", summary="ok")  # type: ignore[arg-type]
+    assert report.role == "cmo"
+
+    blocker = Blocker(
+        category="NEGATIVE_UNIT_ECONOMICS",  # type: ignore[arg-type]
+        target_role="CFO",  # type: ignore[arg-type]
+        description="LTV < CAC",
+    )
+    assert blocker.category == BlockerCategory.NEGATIVE_UNIT_ECONOMICS
+    assert blocker.target_role == "cfo"
+
+    veto = Veto(veto_id="v1", blocker=blocker, status="open")  # type: ignore[arg-type]
+    assert veto.status == "OPEN"
+
+    ch = Challenge(target_role="CMO", severity="high", question="Explain CAC?")  # type: ignore[arg-type]
+    assert ch.target_role == "cmo"
+    assert ch.severity == "HIGH"
+
+    dim = DimensionScore(score=40, band="Weak", rationale="Weak economics")  # type: ignore[arg-type]
+    assert dim.band == "Weak (26-50)"

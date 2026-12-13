@@ -299,11 +299,11 @@ def test_default_provider_caller_disables_hidden_retries_and_skips_gemini3_tempe
     assert len(recorded_openai) == 2
     assert recorded_openai[0]["max_retries"] == 0
     assert recorded_openai[0]["timeout"] == 15.0
-    assert recorded_openai[0]["max_tokens"] == 1024
+    assert recorded_openai[0]["max_tokens"] == 900
     assert recorded_openai[0]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
     assert recorded_openai[1]["max_retries"] == 0
     assert recorded_openai[1]["timeout"] == 12.0
-    assert recorded_openai[1]["max_tokens"] == 1024
+    assert recorded_openai[1]["max_tokens"] == 900
     assert recorded_openai[1]["extra_body"] == {"reasoning": {"enabled": False}}
 
     assert len(recorded_gemini) == 1
@@ -370,8 +370,8 @@ def test_call_with_fallback_caps_nim_skips_short_gemini_and_raises_node_timeout(
             start_on_fallback=False,
         )
 
-    # NIM receives 35.0s; Gemini and OpenRouter skipped on primary when remaining (9.0s) < 10.0s
-    assert seen_calls == [("nim", 35.0)]
+    # NIM receives 30.0s; Gemini and OpenRouter skipped on primary when remaining (9.0s) < 10.0s
+    assert seen_calls == [("nim", 30.0)]
 
 
 def test_invoke_structured_merges_schema_into_leading_system_message() -> None:
@@ -401,3 +401,67 @@ def test_invoke_structured_merges_schema_into_leading_system_message() -> None:
     assert [m["role"] for m in captured_messages] == ["system", "user"]
     assert "You are a helpful assistant." in captured_messages[0]["content"]
     assert "Return ONLY valid JSON matching this Pydantic schema" in captured_messages[0]["content"]
+
+
+def test_invoke_structured_accepts_valid_response_finishing_after_40s_under_total_cap() -> None:
+    clock_state = {"now": 0.0}
+
+    def slow_valid_caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+    ) -> str:
+        clock_state["now"] += 45.0  # >40s node cap, <180s total cap
+        return '{"answer": "accepted", "count": 4}'
+
+    guard = RunBudgetGuard(clock=lambda: clock_state["now"])
+    stage_start = guard.start_node()
+    client = BoardLLMClient(provider_caller=slow_valid_caller)
+
+    res = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+        node_start=stage_start,
+        node_name="critic_node",
+    )
+    assert res == SampleSchema(answer="accepted", count=4)
+
+
+def test_invoke_structured_repair_retry_uses_fresh_node_timer() -> None:
+    clock_state = {"now": 0.0}
+    seen_timeouts: list[float] = []
+    attempts = {"n": 0}
+
+    def flaky_slow_caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+        timeout_seconds: float = 35.0,
+    ) -> str:
+        seen_timeouts.append(timeout_seconds)
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            clock_state["now"] += 32.0
+            return "not json"
+        clock_state["now"] += 15.0
+        return '{"answer": "repaired", "count": 2}'
+
+    guard = RunBudgetGuard(clock=lambda: clock_state["now"])
+    stage_start = guard.start_node()
+    client = BoardLLMClient(provider_caller=flaky_slow_caller)
+
+    res = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+        node_start=stage_start,
+        node_name="critic_node",
+    )
+    assert res == SampleSchema(answer="repaired", count=2)
+    # Repair call got a fresh 40s window (30s NIM cap) instead of 8s remaining!
+    assert seen_timeouts == [30.0, 30.0]

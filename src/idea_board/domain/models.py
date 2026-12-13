@@ -6,7 +6,7 @@ import math
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from idea_board.config import URL_CHECK_DISCLOSURE
 
@@ -151,6 +151,11 @@ class Claim(BaseModel):
     rationale: str | None = None
     downgraded_from_sourced: bool = False
 
+    @field_validator("evidence_type", "confidence", mode="before")
+    @classmethod
+    def _upper_literal(cls, value: Any) -> Any:
+        return value.strip().upper() if isinstance(value, str) else value
+
 
 class InputProvenance(str, Enum):
     """Provenance tag for each CFO financial input."""
@@ -207,6 +212,11 @@ class SpecialistReport(BaseModel):
     rebuttal_note: str | None = None
     numeric_inputs_changed: bool = False
 
+    @field_validator("role", mode="before")
+    @classmethod
+    def _lower_role(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
 
 class BlockerCategory(str, Enum):
     """Fixed taxonomy of Critic Blockers eligible for a Veto."""
@@ -225,6 +235,24 @@ class Blocker(BaseModel):
     description: str = Field(min_length=1)
     affected_inputs: list[str] = Field(default_factory=list)
 
+    @field_validator("category", mode="before")
+    @classmethod
+    def _normalize_category(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            key = cleaned.upper().replace(" ", "_").replace("-", "_")
+            if key in BlockerCategory.__members__:
+                return BlockerCategory[key]
+            for member in BlockerCategory:
+                if member.value.lower() == cleaned.lower():
+                    return member
+        return value
+
+    @field_validator("target_role", mode="before")
+    @classmethod
+    def _lower_target_role(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
 
 class Veto(BaseModel):
     """Formal Critic hold tied to a categorized Blocker."""
@@ -234,6 +262,11 @@ class Veto(BaseModel):
     status: Literal["OPEN", "RESOLVED", "STANDING"] = "OPEN"
     resolution_note: str | None = None
 
+    @field_validator("status", mode="before")
+    @classmethod
+    def _upper_status(cls, value: Any) -> Any:
+        return value.strip().upper() if isinstance(value, str) else value
+
 
 class Challenge(BaseModel):
     """Targeted Critic challenge directed at a specialist role."""
@@ -242,6 +275,16 @@ class Challenge(BaseModel):
     severity: Literal["HIGH", "MEDIUM", "LOW"]
     question: str = Field(min_length=1)
     affects_numbers: bool = False
+
+    @field_validator("target_role", mode="before")
+    @classmethod
+    def _lower_target_role(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _upper_severity(cls, value: Any) -> Any:
+        return value.strip().upper() if isinstance(value, str) else value
 
 
 class CriticReview(BaseModel):
@@ -266,6 +309,21 @@ class DimensionScore(BaseModel):
     score: int = Field(ge=0, le=100)
     band: RubricBand
     rationale: str = Field(min_length=1)
+
+    @field_validator("band", mode="before")
+    @classmethod
+    def _normalize_band(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            low = value.strip().lower()
+            if "broken" in low:
+                return "Broken (0-25)"
+            if "weak" in low:
+                return "Weak (26-50)"
+            if "viable" in low:
+                return "Viable with Gaps (51-75)"
+            if "strong" in low:
+                return "Strong (76-100)"
+        return value
 
 
 class JudgeRubricOutput(BaseModel):

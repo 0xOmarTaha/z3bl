@@ -119,7 +119,7 @@ class BoardLLMClient:
                 temperature=temperature,
                 timeout=timeout_seconds,
                 max_retries=0,
-                max_tokens=1536 if thinking_enabled else 1024,
+                max_tokens=1536 if thinking_enabled else 900,
                 extra_body=extra_body,
             )
             response = llm.invoke(lc_messages)
@@ -158,7 +158,7 @@ class BoardLLMClient:
                 temperature=temperature,
                 timeout=timeout_seconds,
                 max_retries=0,
-                max_tokens=1024,
+                max_tokens=900,
                 extra_body={"reasoning": {"enabled": False}},
             )
             response = llm.invoke(lc_messages)
@@ -200,7 +200,10 @@ class BoardLLMClient:
                 errors.append(f"{provider}: skipped (<10s remaining)")
                 saw_timeout = True
                 continue
-            effective_timeout = max(1.0, min(35.0, remaining))
+            provider_cap = (
+                30.0 if provider == "nim" else 18.0 if provider == "gemini" else 25.0
+            )
+            effective_timeout = max(1.0, min(provider_cap, remaining))
             try:
                 with budget.llm_slot():
                     if accepts_timeout:
@@ -247,7 +250,7 @@ class BoardLLMClient:
         budget.check_node_timeout(stage_start, node_name)
         budget.record_llm_call(reserved=reserved)
 
-        schema_hint = json.dumps(schema.model_json_schema(), indent=2)
+        schema_hint = json.dumps(schema.model_json_schema(), separators=(",", ":"))
         schema_instruction = (
             "Return ONLY valid JSON matching this Pydantic schema (no markdown prose):\n"
             f"{schema_hint}"
@@ -269,7 +272,7 @@ class BoardLLMClient:
             node_name=node_name,
             start_on_fallback=start_on_fallback,
         )
-        budget.check_node_timeout(stage_start, node_name)
+        budget.check_total_timeout()
 
         try:
             payload = extract_json_payload(raw_text)
@@ -282,6 +285,7 @@ class BoardLLMClient:
                 ) from first_exc
 
             budget.record_llm_call(reserved=False)
+            repair_start = budget.start_node()
             repair_messages = enriched_messages + [
                 {"role": "assistant", "content": raw_text},
                 {
@@ -297,11 +301,11 @@ class BoardLLMClient:
                 temperature=0.0,
                 chat_template_kwargs=chat_template_kwargs,
                 budget=budget,
-                node_start=stage_start,
+                node_start=repair_start,
                 node_name=f"{node_name}_repair",
                 start_on_fallback=start_on_fallback,
             )
-            budget.check_node_timeout(stage_start, node_name)
+            budget.check_total_timeout()
             try:
                 payload = extract_json_payload(repaired_text)
                 return schema.model_validate(payload)

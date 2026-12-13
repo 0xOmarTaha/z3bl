@@ -127,6 +127,14 @@ class RunBudgetGuard:
                 f"({elapsed:.2f}s)."
             )
 
+    def check_total_timeout(self) -> None:
+        """Raise BudgetExceededError if total run elapsed time exceeds max_total_seconds."""
+        if self.elapsed_seconds > self.max_total_seconds:
+            raise BudgetExceededError(
+                f"Run exceeded {self.max_total_seconds:.1f}s total runtime cap "
+                f"({self.elapsed_seconds:.2f}s)."
+            )
+
     def can_spend_unreserved(self, calls: int = 1) -> bool:
         """Return True iff unreserved call and wall-clock headroom remain."""
         with self._lock:

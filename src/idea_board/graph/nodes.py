@@ -295,7 +295,8 @@ class BoardNodes:
             report = report.model_copy(update={"claims": validated_claims})
 
             if degraded:
-                report = _force_claims_low_assumption(report)
+                if not results:
+                    report = _force_claims_low_assumption(report)
                 status = "DEGRADED"
             elif retried:
                 status = "RETRIED"
