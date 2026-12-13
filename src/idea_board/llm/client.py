@@ -19,7 +19,7 @@ from idea_board.config import (
     Settings,
     get_settings,
 )
-from idea_board.llm.budget import BudgetExceededError, RunBudgetGuard
+from idea_board.llm.budget import BudgetExceededError, NodeTimeoutError, RunBudgetGuard
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -57,6 +57,18 @@ def _is_rate_limit_error(exc: Exception) -> bool:
     return "429" in msg or "rate limit" in msg or "rate_limit" in msg
 
 
+def _is_timeout_error(exc: Exception) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    msg = str(exc).lower()
+    return (
+        "timed out" in msg
+        or "timeout" in msg
+        or "deadline_exceeded" in msg
+        or "deadline" in msg
+    )
+
+
 class BoardLLMClient:
     """Structured LLM client with NIM -> Gemini -> OpenRouter fallback and JSON repair."""
 
@@ -87,9 +99,17 @@ class BoardLLMClient:
                 raise RuntimeError("NVIDIA_API_KEY is not configured.")
             from langchain_openai import ChatOpenAI
 
+            nim_template_kwargs = (
+                dict(chat_template_kwargs) if chat_template_kwargs is not None else None
+            )
+            thinking_enabled = bool(
+                nim_template_kwargs and nim_template_kwargs.get("enable_thinking")
+            )
+            if thinking_enabled and nim_template_kwargs is not None:
+                nim_template_kwargs["force_nonempty_content"] = True
             extra_body = (
-                {"chat_template_kwargs": chat_template_kwargs}
-                if chat_template_kwargs is not None
+                {"chat_template_kwargs": nim_template_kwargs}
+                if nim_template_kwargs is not None
                 else None
             )
             llm = ChatOpenAI(
@@ -98,6 +118,8 @@ class BoardLLMClient:
                 api_key=self._settings.nvidia_api_key,
                 temperature=temperature,
                 timeout=timeout_seconds,
+                max_retries=0,
+                max_tokens=1536 if thinking_enabled else 1024,
                 extra_body=extra_body,
             )
             response = llm.invoke(lc_messages)
@@ -108,12 +130,19 @@ class BoardLLMClient:
                 raise RuntimeError("GEMINI_API_KEY is not configured.")
             from langchain_google_genai import ChatGoogleGenerativeAI
 
-            llm = ChatGoogleGenerativeAI(
-                model=SECONDARY_MODEL_ID,
-                google_api_key=self._settings.gemini_api_key,
-                temperature=temperature,
-                timeout=timeout_seconds,
-            )
+            gemini_kwargs: dict[str, object] = {
+                "model": SECONDARY_MODEL_ID,
+                "google_api_key": self._settings.gemini_api_key,
+                "timeout": timeout_seconds,
+                "max_retries": 0,
+            }
+            if SECONDARY_MODEL_ID.startswith("gemini-3"):
+                gemini_kwargs["reasoning_effort"] = "low"
+                gemini_kwargs["max_output_tokens"] = 1536
+            else:
+                gemini_kwargs["temperature"] = temperature
+
+            llm = ChatGoogleGenerativeAI(**gemini_kwargs)
             response = llm.invoke(lc_messages)
             return str(response.content)
 
@@ -128,6 +157,9 @@ class BoardLLMClient:
                 api_key=self._settings.openrouter_api_key,
                 temperature=temperature,
                 timeout=timeout_seconds,
+                max_retries=0,
+                max_tokens=1024,
+                extra_body={"reasoning": {"enabled": False}},
             )
             response = llm.invoke(lc_messages)
             return str(response.content)
@@ -157,12 +189,18 @@ class BoardLLMClient:
         providers = ("gemini", "openrouter") if start_on_fallback else ("nim", "gemini", "openrouter")
         accepts_timeout = self._caller_accepts_timeout()
         errors: list[str] = []
+        saw_timeout = False
         for idx, provider in enumerate(providers):
             budget.check_node_timeout(node_start, node_name)
-            effective_timeout = max(
-                1.0,
-                min(35.0, budget.remaining_node_seconds(node_start), budget.remaining_seconds),
-            )
+            remaining = min(budget.remaining_node_seconds(node_start), budget.remaining_seconds)
+            if remaining < 10.0 and (
+                provider == "gemini"
+                or (provider == "openrouter" and not start_on_fallback)
+            ):
+                errors.append(f"{provider}: skipped (<10s remaining)")
+                saw_timeout = True
+                continue
+            effective_timeout = max(1.0, min(35.0, remaining))
             try:
                 with budget.llm_slot():
                     if accepts_timeout:
@@ -181,8 +219,14 @@ class BoardLLMClient:
                     )
             except Exception as exc:
                 errors.append(f"{provider}: {exc}")
+                if _is_timeout_error(exc) or budget.remaining_node_seconds(node_start) <= 1.0:
+                    saw_timeout = True
                 if _is_rate_limit_error(exc) and idx < len(providers) - 1:
                     budget.sleep_backoff(idx)
+        if saw_timeout:
+            raise NodeTimeoutError(
+                f"Stage '{node_name}' timed out across providers: {' | '.join(errors)}"
+            )
         raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
     def invoke_structured(
@@ -204,16 +248,17 @@ class BoardLLMClient:
         budget.record_llm_call(reserved=reserved)
 
         schema_hint = json.dumps(schema.model_json_schema(), indent=2)
-        enriched_messages = list(messages)
-        enriched_messages.append(
-            {
-                "role": "system",
-                "content": (
-                    "Return ONLY valid JSON matching this Pydantic schema (no markdown prose):\n"
-                    f"{schema_hint}"
-                ),
-            }
+        schema_instruction = (
+            "Return ONLY valid JSON matching this Pydantic schema (no markdown prose):\n"
+            f"{schema_hint}"
         )
+        enriched_messages = [dict(m) for m in messages]
+        if enriched_messages and enriched_messages[0].get("role") == "system":
+            enriched_messages[0]["content"] = (
+                f"{enriched_messages[0].get('content', '').rstrip()}\n\n{schema_instruction}"
+            )
+        else:
+            enriched_messages.insert(0, {"role": "system", "content": schema_instruction})
 
         raw_text = self._call_with_fallback(
             enriched_messages,

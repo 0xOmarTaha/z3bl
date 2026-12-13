@@ -274,7 +274,7 @@ class BoardNodes:
             )
             self.budget.check_node_timeout(stage_start, node_name)
 
-            synth_start = self.budget.start_node() if retried else stage_start
+            synth_start = self.budget.start_node()
             report, retried = self._invoke_core_step(
                 SpecialistReport,
                 messages=build_specialist_messages(role, brief, results),
@@ -318,8 +318,10 @@ class BoardNodes:
                 "degraded_tools": degraded,
                 "node_events": [event],
             }
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
-            pass
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
+            error_detail = str(exc)
+        else:
+            error_detail = None
 
         event = NodeExecutionEvent(
             node_name=node_name,
@@ -333,6 +335,7 @@ class BoardNodes:
             latency_seconds=round(time.monotonic() - t0, 4),
             hallucinated_citations_caught=0,
             status="FAILED",
+            error_detail=error_detail,
         )
         return {"node_events": [event]}
 
@@ -373,7 +376,7 @@ class BoardNodes:
             validated_inputs, caught_inputs = validate_financial_inputs(extracted.inputs, ledger)
             financial_model = compute_financial_model(brief, validated_inputs)
 
-            interp_start = self.budget.start_node() if retried else stage_start
+            interp_start = self.budget.start_node()
             cfo_report, retried = self._invoke_core_step(
                 SpecialistReport,
                 messages=build_cfo_interpretation_messages(brief, financial_model),
@@ -407,8 +410,10 @@ class BoardNodes:
                 "financial_model": financial_model,
                 "node_events": [event],
             }
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
-            pass
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
+            error_detail = str(exc)
+        else:
+            error_detail = None
 
         event = NodeExecutionEvent(
             node_name="cfo_node",
@@ -416,6 +421,7 @@ class BoardNodes:
             llm_calls=max(0, self.budget.llm_calls_used - calls_before),
             latency_seconds=round(time.monotonic() - t0, 4),
             status="FAILED",
+            error_detail=error_detail,
         )
         return {
             "run_status": "INCOMPLETE",
@@ -455,8 +461,10 @@ class BoardNodes:
                 status="RETRIED" if retried else "OK",
             )
             return {"critic_review": review, "node_events": [event]}
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
-            pass
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
+            error_detail = str(exc)
+        else:
+            error_detail = None
 
         event = NodeExecutionEvent(
             node_name="critic_node",
@@ -464,6 +472,7 @@ class BoardNodes:
             llm_calls=max(0, self.budget.llm_calls_used - calls_before),
             latency_seconds=round(time.monotonic() - t0, 4),
             status="FAILED",
+            error_detail=error_detail,
         )
         return {
             "run_status": "INCOMPLETE",
@@ -550,13 +559,14 @@ class BoardNodes:
                 status="OK",
             )
             return {f"{role}_report": rebuttal, "node_events": [event]}
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
             event = NodeExecutionEvent(
                 node_name=node_name,
                 wave="wave_4_debate",
                 llm_calls=max(0, self.budget.llm_calls_used - calls_before),
                 latency_seconds=round(time.monotonic() - t0, 4),
                 status="FAILED",
+                error_detail=str(exc),
             )
             return {"node_events": [event]}
 
@@ -660,13 +670,14 @@ class BoardNodes:
                 "financial_model": updated_fm,
                 "node_events": [event],
             }
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
             event = NodeExecutionEvent(
                 node_name="cfo_debate_node",
                 wave="wave_4_debate",
                 llm_calls=max(0, self.budget.llm_calls_used - calls_before),
                 latency_seconds=round(time.monotonic() - t0, 4),
                 status="FAILED",
+                error_detail=str(exc),
             )
             return {
                 "critic_review": _mark_open_vetoes_standing(state.get("critic_review")),
@@ -707,13 +718,14 @@ class BoardNodes:
                 status="OK",
             )
             return {"critic_review": updated, "node_events": [event]}
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
             event = NodeExecutionEvent(
                 node_name="critic_reeval_node",
                 wave="wave_4_debate",
                 llm_calls=max(0, self.budget.llm_calls_used - calls_before),
                 latency_seconds=round(time.monotonic() - t0, 4),
                 status="FAILED",
+                error_detail=str(exc),
             )
             return {
                 "critic_review": _mark_open_vetoes_standing(prior_review),
@@ -754,13 +766,14 @@ class BoardNodes:
                 status="RETRIED" if retried else "OK",
             )
             return {"judge_scores": judge_scores, "node_events": [event]}
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
             event = NodeExecutionEvent(
                 node_name="neutral_judge_node",
                 wave="wave_5_decision",
                 llm_calls=max(0, self.budget.llm_calls_used - calls_before),
                 latency_seconds=round(time.monotonic() - t0, 4),
                 status="FAILED",
+                error_detail=str(exc),
             )
             return {
                 "run_status": "INCOMPLETE",
@@ -844,13 +857,14 @@ class BoardNodes:
                 "run_status": "COMPLETED",
                 "node_events": [event],
             }
-        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError):
+        except (NodeTimeoutError, BudgetExceededError, ValueError, RuntimeError) as exc:
             event = NodeExecutionEvent(
                 node_name="ceo_node",
                 wave="wave_5_decision",
                 llm_calls=max(0, self.budget.llm_calls_used - calls_before),
                 latency_seconds=round(time.monotonic() - t0, 4),
                 status="FAILED",
+                error_detail=str(exc),
             )
             return {
                 "run_status": "INCOMPLETE",

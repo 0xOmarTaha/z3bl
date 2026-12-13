@@ -216,3 +216,188 @@ def test_invoke_structured_bounds_timeout_and_enforces_shared_stage_start() -> N
             budget=guard,
             node_start=stage_start,
         )
+
+
+def test_default_provider_caller_disables_hidden_retries_and_skips_gemini3_temperature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+    import sys
+    from idea_board.config import Settings
+
+    recorded_openai: list[dict[str, object]] = []
+    recorded_gemini: list[dict[str, object]] = []
+
+    class FakeResponse:
+        def __init__(self, content: str) -> None:
+            self.content = content
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs: object) -> None:
+            recorded_openai.append(kwargs)
+
+        def invoke(self, messages: object) -> FakeResponse:
+            return FakeResponse("ok-openai")
+
+    class FakeChatGoogleGenerativeAI:
+        def __init__(self, **kwargs: object) -> None:
+            recorded_gemini.append(kwargs)
+
+        def invoke(self, messages: object) -> FakeResponse:
+            return FakeResponse("ok-gemini")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_openai",
+        types.SimpleNamespace(ChatOpenAI=FakeChatOpenAI),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_google_genai",
+        types.SimpleNamespace(ChatGoogleGenerativeAI=FakeChatGoogleGenerativeAI),
+    )
+
+    settings = Settings(
+        nvidia_api_key="nim-key",
+        gemini_api_key="gem-key",
+        openrouter_api_key="or-key",
+    )
+    client = BoardLLMClient(settings=settings)
+    msgs = [{"role": "user", "content": "ping"}]
+
+    assert (
+        client._default_provider_caller(
+            "nim",
+            msgs,
+            temperature=0.0,
+            chat_template_kwargs={"enable_thinking": False},
+            timeout_seconds=15.0,
+        )
+        == "ok-openai"
+    )
+    assert (
+        client._default_provider_caller(
+            "openrouter",
+            msgs,
+            temperature=0.2,
+            chat_template_kwargs=None,
+            timeout_seconds=12.0,
+        )
+        == "ok-openai"
+    )
+    assert (
+        client._default_provider_caller(
+            "gemini",
+            msgs,
+            temperature=0.0,
+            chat_template_kwargs=None,
+            timeout_seconds=15.0,
+        )
+        == "ok-gemini"
+    )
+
+    assert len(recorded_openai) == 2
+    assert recorded_openai[0]["max_retries"] == 0
+    assert recorded_openai[0]["timeout"] == 15.0
+    assert recorded_openai[0]["max_tokens"] == 1024
+    assert recorded_openai[0]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert recorded_openai[1]["max_retries"] == 0
+    assert recorded_openai[1]["timeout"] == 12.0
+    assert recorded_openai[1]["max_tokens"] == 1024
+    assert recorded_openai[1]["extra_body"] == {"reasoning": {"enabled": False}}
+
+    assert len(recorded_gemini) == 1
+    assert recorded_gemini[0]["max_retries"] == 0
+    assert recorded_gemini[0]["timeout"] == 15.0
+    assert recorded_gemini[0]["reasoning_effort"] == "low"
+    assert recorded_gemini[0]["max_output_tokens"] == 1536
+    assert "temperature" not in recorded_gemini[0]
+
+    # When enable_thinking=True on NIM, force_nonempty_content=True and max_tokens=1536
+    client._default_provider_caller(
+        "nim",
+        msgs,
+        temperature=0.2,
+        chat_template_kwargs={"enable_thinking": True, "reasoning_budget": 1024},
+        timeout_seconds=22.0,
+    )
+    assert recorded_openai[2]["max_tokens"] == 1536
+    assert recorded_openai[2]["extra_body"] == {
+        "chat_template_kwargs": {
+            "enable_thinking": True,
+            "reasoning_budget": 1024,
+            "force_nonempty_content": True,
+        }
+    }
+
+
+def test_call_with_fallback_caps_nim_skips_short_gemini_and_raises_node_timeout() -> None:
+    from idea_board.llm.budget import NodeTimeoutError
+
+    clock_state = {"now": 0.0}
+    seen_calls: list[tuple[str, float]] = []
+
+    def fake_clock() -> float:
+        return clock_state["now"]
+
+    def timeout_caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+        timeout_seconds: float = 35.0,
+    ) -> str:
+        seen_calls.append((provider, timeout_seconds))
+        if provider == "nim":
+            # Simulate NIM spending 31s out of 40s node budget -> 9s remaining (<10s Gemini minimum!)
+            clock_state["now"] += 31.0
+            raise TimeoutError("Request timed out.")
+        raise TimeoutError("Request timed out.")
+
+    guard = RunBudgetGuard(clock=fake_clock)
+    stage_start = guard.start_node()
+    client = BoardLLMClient(provider_caller=timeout_caller)
+
+    with pytest.raises(NodeTimeoutError):
+        client._call_with_fallback(
+            [{"role": "user", "content": "hi"}],
+            temperature=0.2,
+            chat_template_kwargs=None,
+            budget=guard,
+            node_start=stage_start,
+            node_name="cmo_node",
+            start_on_fallback=False,
+        )
+
+    # NIM receives 35.0s; Gemini and OpenRouter skipped on primary when remaining (9.0s) < 10.0s
+    assert seen_calls == [("nim", 35.0)]
+
+
+def test_invoke_structured_merges_schema_into_leading_system_message() -> None:
+    guard = RunBudgetGuard()
+    captured_messages: list[dict[str, str]] = []
+
+    def fake_caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+    ) -> str:
+        captured_messages.extend(messages)
+        return '{"answer": "ok", "count": 1}'
+
+    client = BoardLLMClient(provider_caller=fake_caller)
+    client.invoke_structured(
+        SampleSchema,
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": "hi"},
+        ],
+        budget=guard,
+    )
+
+    assert [m["role"] for m in captured_messages] == ["system", "user"]
+    assert "You are a helpful assistant." in captured_messages[0]["content"]
+    assert "Return ONLY valid JSON matching this Pydantic schema" in captured_messages[0]["content"]

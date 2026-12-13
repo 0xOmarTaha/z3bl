@@ -105,9 +105,10 @@ def build_specialist_messages(
         {
             "role": "system",
             "content": (
-                f"You are the {role.upper()} on an Idea Evaluation Board. "
-                "Emit discrete Claims tagged SOURCED (only with exact URLs from the provided search results) "
+                f"You are the {role.upper()} on an Idea Evaluation Board. Set role='{role}' (lowercase). "
+                "Emit 3-5 concise discrete Claims (1 sentence each) tagged SOURCED (only with exact URLs from the provided search results) "
                 "or ASSUMPTION (with a stated proxy/rationale when justified). Never emit COMPUTED claims. "
+                "Keep summary concise (2-3 sentences). "
                 f"Populate numeric_figures for: {numeric_keys} (use null if unknown)."
             ),
         },
@@ -161,7 +162,7 @@ def build_cfo_interpretation_messages(
             "role": "system",
             "content": (
                 "You are the CFO on an Idea Evaluation Board. Summarize the deterministic Python "
-                "financial model without inventing or altering any numbers. Set role='cfo'."
+                "financial model concisely (2-3 sentences, 2-4 brief Claims) without inventing or altering any numbers. Set role='cfo'."
             ),
         },
         {
@@ -195,7 +196,7 @@ def build_critic_messages(
                 "trigger an Unjustified Critical Assumption Veto. Only material Assumptions lacking "
                 "a non-empty proxy/rationale (including downgraded unverified Sourced Claims with no "
                 "fallback rationale) that feed a CFO input or core feasibility conclusion qualify.\n"
-                "3. Set every new Veto status='OPEN'."
+                "3. Set every new Veto status='OPEN'. Keep audit_summary and descriptions concise (1-2 sentences each)."
             ),
         },
         {
@@ -235,9 +236,9 @@ def build_rebuttal_messages(
         {
             "role": "system",
             "content": (
-                f"You are the {role.upper()} in Wave 4 Debate Round (max 1 round). "
-                "Address the Critic's challenges and open Vetoes directly in rebuttal_note, "
-                "update numeric_figures only if justified by evidence, and tag Claims accurately."
+                f"You are the {role.upper()} in Wave 4 Debate Round (max 1 round). Set role='{role}' (lowercase). "
+                "Address the Critic's challenges and open Vetoes concisely in rebuttal_note (2-3 sentences), "
+                "update numeric_figures only if justified by evidence, and tag 1-3 concise Claims accurately."
                 f"{cfo_guidance}"
             ),
         },
@@ -300,7 +301,7 @@ def build_neutral_judge_messages(
             "role": "system",
             "content": (
                 "You are the Neutral Judge on an Idea Evaluation Board. "
-                "Score the four dimensions objectively using the exact 4-anchor rubric below.\n\n"
+                "Score the four dimensions objectively using the exact 4-anchor rubric below, keeping each rationale to 1-2 concise sentences.\n\n"
                 f"{JUDGE_RUBRIC_TEXT}"
             ),
         },
@@ -335,7 +336,7 @@ def build_ceo_messages(
             "role": "system",
             "content": (
                 "You are the CEO on an Idea Evaluation Board. "
-                "Synthesize the executive_summary and concrete, falsifiable unblock_or_kill_criteria "
+                "Synthesize a concise executive_summary (3-4 sentences) and 2-4 concrete, falsifiable unblock_or_kill_criteria "
                 f"around the LOCKED Score ({locked_score}) and Final Verdict ({final_verdict}). "
                 "You MUST NOT alter the Score or Verdict."
             ),

@@ -44,7 +44,7 @@ class SearchClient:
         from tavily import TavilyClient
 
         client = TavilyClient(api_key=self._settings.tavily_api_key)
-        response = client.search(query=query, search_depth="basic", max_results=4)
+        response = client.search(query=query, search_depth="basic", max_results=4, timeout=15)
         items = response.get("results", []) if isinstance(response, dict) else []
         return [
             SearchResult(

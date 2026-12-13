@@ -320,6 +320,7 @@ class NodeExecutionEvent(BaseModel):
     latency_seconds: float = Field(default=0.0, ge=0.0)
     hallucinated_citations_caught: int = Field(default=0, ge=0)
     status: Literal["OK", "RETRIED", "DEGRADED", "SKIPPED_BUDGET", "FAILED"]
+    error_detail: str | None = None
 
 
 class RunMetrics(BaseModel):

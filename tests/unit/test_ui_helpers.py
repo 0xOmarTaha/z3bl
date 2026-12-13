@@ -160,6 +160,12 @@ def test_view_model_omits_score_and_verdict_on_incomplete_run() -> None:
             "node_events": [
                 NodeExecutionEvent(node_name="cto_node", wave="wave_1", status="OK"),
                 NodeExecutionEvent(node_name="cmo_node", wave="wave_1", status="OK"),
+                NodeExecutionEvent(
+                    node_name="cfo_node",
+                    wave="wave_2",
+                    status="FAILED",
+                    error_detail="Stage 'cfo_node' timed out across providers.",
+                ),
             ],
             "final_decision": FinalDecision(status="INCOMPLETE", score=None, final_verdict=None),
             "degraded_tools": [],
@@ -171,6 +177,7 @@ def test_view_model_omits_score_and_verdict_on_incomplete_run() -> None:
     assert vm["final_verdict"] is None
     assert vm["completed_stages"] == ["cto_node", "cmo_node"]
     assert vm["failed_stage"] == "cfo_node"
+    assert vm["failure_reason"] == "Stage 'cfo_node' timed out across providers."
 
 
 def test_load_comparative_demo_summary_reads_reveal_key(tmp_path: Path) -> None:

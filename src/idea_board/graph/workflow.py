@@ -270,4 +270,5 @@ def run_board_evaluation(
                 llm_calls_used=guard.llm_calls_used,
                 search_calls_used=guard.primary_search_calls,
                 state_snapshot=dict(snapshot),
+                error_detail=events[-1].error_detail if events else None,
             )

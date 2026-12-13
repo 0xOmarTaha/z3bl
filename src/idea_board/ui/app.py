@@ -48,9 +48,21 @@ def build_decision_view_model(state: dict[str, Any]) -> dict[str, Any]:
     )
 
     if is_incomplete:
+        failed_stage = state.get("failed_stage")
+        failure_reason = next(
+            (
+                ev.error_detail
+                for ev in reversed(node_events)
+                if getattr(ev, "status", None) == "FAILED"
+                and getattr(ev, "error_detail", None)
+                and (failed_stage is None or ev.node_name == failed_stage)
+            ),
+            None,
+        )
         return {
             "is_incomplete": True,
-            "failed_stage": state.get("failed_stage"),
+            "failed_stage": failed_stage,
+            "failure_reason": failure_reason,
             "completed_stages": completed_stages,
             "score": None,
             "final_verdict": None,
@@ -261,10 +273,11 @@ def main() -> None:
             progress_box = st.status("Running Board evaluation...", expanded=True)
             final_state: dict[str, Any] = {}
             for event in run_board_evaluation(brief, degrade_search=degrade_toggle):
+                detail_suffix = f" — `{event.error_detail}`" if event.error_detail else ""
                 progress_box.write(
                     f"[{event.wave}] `{event.node_name}` -> **{event.status}** "
                     f"({event.elapsed_seconds:.1f}s | LLM: {event.llm_calls_used} | "
-                    f"Search: {event.search_calls_used})"
+                    f"Search: {event.search_calls_used}){detail_suffix}"
                 )
                 final_state = event.state_snapshot
             progress_box.update(label="Board evaluation finished", state="complete")
@@ -280,6 +293,8 @@ def main() -> None:
                     f"Incomplete Run: halted at `{vm['failed_stage']}`. "
                     "Score and Verdict are omitted."
                 )
+                if vm.get("failure_reason"):
+                    st.caption(f"Reason: {vm['failure_reason']}")
                 st.write("Completed stages:", ", ".join(vm["completed_stages"]) or "None")
                 return
 

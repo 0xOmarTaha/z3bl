@@ -17,15 +17,11 @@ EMERGENCY_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b:free"
 SERPER_API_URL = "https://google.serper.dev/search"
 
 # Per-node NVIDIA NIM chat_template_kwargs presets
+# Default analytical presets use enable_thinking=False because free-tier NIM (~10-20 tok/s)
+# exceeds the 40s node / 180s total caps when generating 1024-2048 thinking tokens.
 FAST_EXTRACT_KWARGS: dict[str, object] = {"enable_thinking": False}
-STANDARD_REASONING_KWARGS: dict[str, object] = {
-    "enable_thinking": True,
-    "reasoning_budget": 1024,
-}
-CRITIC_REASONING_KWARGS: dict[str, object] = {
-    "enable_thinking": True,
-    "reasoning_budget": 2048,
-}
+STANDARD_REASONING_KWARGS: dict[str, object] = {"enable_thinking": False}
+CRITIC_REASONING_KWARGS: dict[str, object] = {"enable_thinking": False}
 SMOKE_REASONING_KWARGS: dict[str, object] = {
     "enable_thinking": True,
     "reasoning_budget": 256,

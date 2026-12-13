@@ -45,12 +45,14 @@ def _default_llm_probe(provider: str, settings: Settings) -> ProviderCheckResult
                 messages,
                 temperature=0.0,
                 chat_template_kwargs=FAST_EXTRACT_KWARGS,
+                timeout_seconds=15.0,
             )
             raw_reason = client._default_provider_caller(
                 "nim",
                 messages,
                 temperature=0.0,
                 chat_template_kwargs=SMOKE_REASONING_KWARGS,
+                timeout_seconds=15.0,
             )
             parse_smoke_pong(raw_reason)
             return ProviderCheckResult(
@@ -65,6 +67,7 @@ def _default_llm_probe(provider: str, settings: Settings) -> ProviderCheckResult
                 messages,
                 temperature=0.0,
                 chat_template_kwargs=None,
+                timeout_seconds=15.0,
             )
             return ProviderCheckResult(provider=provider, ok=bool(raw), detail="Gemini OK")
 
@@ -74,6 +77,7 @@ def _default_llm_probe(provider: str, settings: Settings) -> ProviderCheckResult
                 messages,
                 temperature=0.0,
                 chat_template_kwargs=None,
+                timeout_seconds=15.0,
             )
             return ProviderCheckResult(
                 provider=provider, ok=bool(raw), detail="OpenRouter :free ping OK"
@@ -118,31 +122,42 @@ def run_smoke_checks(
     settings: Settings | None = None,
     llm_probe: Callable[[str], ProviderCheckResult] | None = None,
     search_probe: Callable[[str], ProviderCheckResult] | None = None,
+    on_result: Callable[[ProviderCheckResult], None] | None = None,
 ) -> tuple[list[ProviderCheckResult], int]:
     """Run all required provider smoke checks and return (results, exit_code)."""
     cfg = settings or get_settings()
     probe_llm = llm_probe or (lambda p: _default_llm_probe(p, cfg))
     probe_search = search_probe or (lambda p: _default_search_probe(p, cfg))
 
-    results: list[ProviderCheckResult] = [
-        probe_llm("nvidia_nim"),
-        probe_llm("gemini"),
-        probe_llm("openrouter"),
-        probe_search("tavily"),
-        probe_search("ddg"),
+    probes: list[tuple[Callable[[str], ProviderCheckResult], str]] = [
+        (probe_llm, "nvidia_nim"),
+        (probe_llm, "gemini"),
+        (probe_llm, "openrouter"),
+        (probe_search, "tavily"),
+        (probe_search, "ddg"),
     ]
     if cfg.serper_api_key:
-        results.append(probe_search("serper"))
+        probes.append((probe_search, "serper"))
+
+    results: list[ProviderCheckResult] = []
+    for probe_fn, provider in probes:
+        res = probe_fn(provider)
+        results.append(res)
+        if on_result is not None:
+            on_result(res)
 
     exit_code = 0 if all(r.ok for r in results) else 1
     return results, exit_code
 
 
 def main() -> int:
-    results, exit_code = run_smoke_checks()
-    for r in results:
+    print("Running provider smoke checks...", flush=True)
+
+    def _print_result(r: ProviderCheckResult) -> None:
         tag = "[PASS]" if r.ok else "[FAIL]"
-        print(f"{tag} {r.provider}: {r.detail}")
+        print(f"{tag} {r.provider}: {r.detail}", flush=True)
+
+    _, exit_code = run_smoke_checks(on_result=_print_result)
     return exit_code
 
 

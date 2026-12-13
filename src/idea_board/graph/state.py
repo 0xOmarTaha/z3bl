@@ -63,3 +63,4 @@ class WaveUpdateEvent(BaseModel):
     llm_calls_used: int
     search_calls_used: int
     state_snapshot: dict[str, Any]
+    error_detail: str | None = None
