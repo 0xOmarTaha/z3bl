@@ -151,9 +151,7 @@ the multi-agent value proposition academically defensible rather than rigged the
 ## Technical & Operational Constraints
 
 - **Product & MVP Scope Boundaries**:
-  - Target user is strictly pre-code early-stage `Founders` submitting a **structured 1-page
-    `Idea Brief`** (problem, target customer, monetization model, rough budget, timeline);
-    unstructured one-line prompts MUST be rejected at intake.
+  - Target user is strictly pre-code early-stage `Founders` submitting a **structured 1-page `Idea Brief`** (business type, problem, target customer, monetization model each >= 20 stripped characters, non-negative USD rough budget allowing `$0`, and positive integer timeline in months); submissions failing any field rule MUST be rejected at intake.
   - MVP market and language scope is **English-only, Global (digital/SaaS focus)**.
   - Explicitly out of MVP scope (prohibited during the 3-day sprint): full-page scraping
     (Firecrawl/Playwright), arbitrary LLM code-execution sandboxes, user authentication,
@@ -222,4 +220,4 @@ and repository conventions are maintained in `AGENTS.md`, `GLOSSARY.md`, and `do
   against all seven Core Principles and Quality Gates. Any temporary exception MUST document
   its scope, justification, and removal condition explicitly in the associated plan or ADR.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-13 | **Last Amended**: 2026-12-13
+**Version**: 2.0.1 | **Ratified**: 2026-12-13 | **Last Amended**: 2026-12-13

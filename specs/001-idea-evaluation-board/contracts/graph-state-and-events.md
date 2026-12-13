@@ -24,6 +24,7 @@
   - Never exceeds `14` LLM calls, `4` primary search queries (`<= 3` CMO, `<= 1` CTO; retries and fallback attempts tracked separately, `<= 4` each), `40s` per stage, or `180s` total runtime.
   - Reserved Judge (`1` call) + CEO (`1` call) budget (`2` calls, `60s`) is never consumed by retries or Wave 4 debate.
   - Wave 4 debate requires upfront admission (`remaining_calls - 2 >= needed_debate_calls` and `remaining_seconds - 60 >= 30`); if upfront admission fails or any Wave 4 node times out/exhausts unreserved budget mid-debate, remaining `OPEN` vetoes become `STANDING` with `debate_not_completed = True` and evaluation proceeds to Neutral Judge + CEO.
+  - If a stage returns malformed structured output after exhausting its 1 unreserved JSON-repair retry (and fallback model retry if unreserved budget allows), it follows the same failure path as a timeout: core stages (Waves 1–3, Judge, CEO) halt cleanly as `INCOMPLETE` with `failed_stage` set and no `Score`/`Verdict`; Wave 4 debate nodes mark remaining `OPEN` vetoes `STANDING`, set `debate_not_completed = True`, and proceed to Judge + CEO.
 
 ## 3. Mandatory UI Display & Disclosure Contracts
 1. **URL Check Disclosure (Always Shown on Completed Runs)**:
