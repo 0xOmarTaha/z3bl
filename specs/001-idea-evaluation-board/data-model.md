@@ -21,6 +21,8 @@
 | `rough_budget_usd` | `float` | `>= 0.0` (`0` explicitly allowed) |
 | `rough_timeline_months` | `int` | `>= 1` (strict positive integer) |
 
+**Intake Boundary Rules**: Reject `NaN`/`inf` and enforce finite bounds `0.0 <= rough_budget_usd <= 100_000_000.0` and strict integer `1 <= rough_timeline_months <= 120` (rejecting booleans and non-integer floats such as `2.5`); English-only is disclosed as an MVP UI notice without automated language rejection.
+
 ### `SearchResult`
 - `query: str`, `url: str`, `title: str`, `snippet: str`, `provider: Literal["tavily", "serper", "ddg"]`, `role: Literal["cto", "cmo"]`
 
@@ -78,6 +80,7 @@ Let `eff_price`, `eff_cac`, `eff_churn`, `eff_infra`, `eff_build` be the scenari
 - `monthly_burn_usd`: `0.0` if `raw_net_burn <= 0`, else `round(max(raw_net_burn, 1.0), 2)`
 - `runway_months`: `None` if `raw_net_burn <= 0` (profitable / zero net burn), else `round(rough_budget_usd / monthly_burn_usd, 2)` (yields `0.0` when `rough_budget_usd == 0.0` and `raw_net_burn > 0`)
 - `break_even_months`: let `monthly_operating_profit = monthly_revenue_usd - (eff_infra + monthly_acquisition_spend)`; `round(eff_build / monthly_operating_profit, 2)` if `monthly_operating_profit > 0`, else `None`
+- `required_funding_usd` (base scenario, `>= 0.0`): let `month_revenue(k) = monthly_new_customers * eff_price * (1.0 - (1.0 - eff_churn) ** k) / eff_churn` and `month_op_burn(k) = (eff_infra + monthly_acquisition_spend) - month_revenue(k)`; with `shortfall(0) = eff_build` and `shortfall(t) = eff_build + sum(month_op_burn(k) for k in 1..t)`, compute `round(max(0.0, max(shortfall(t) for t in 0..rough_timeline_months)), 2)` (maximum cumulative cash shortfall over `rough_timeline_months` in the base scenario without double-counting `eff_build`, never below `0.0`).
 
 ### `ScenarioMetrics` (for `worst`, `base`, `best`)
 - `monthly_revenue_usd: float`, `monthly_burn_usd: float`, `runway_months: float | None` (`None` when `raw_net_burn <= 0`), `ltv_usd: float`, `ltv_cac_ratio: float`, `break_even_months: float | None`, `unit_economics_positive: bool` (`ltv_usd > eff_cac`)
@@ -88,7 +91,8 @@ Let `eff_price`, `eff_cac`, `eff_churn`, `eff_infra`, `eff_build` be the scenari
 - `assumption_ratio: float` (`count(ASSUMPTION + DEFAULTED_ASSUMPTION) / 5`)
 - `defaulted_input_names: list[str]`
 - `unit_economics_uses_defaulted_inputs: bool` (`True` iff any of `{"price_monthly_usd", "cac_usd", "monthly_churn_rate"}` has `provenance == InputProvenance.DEFAULTED_ASSUMPTION`)
-- `best_case_unit_economics_negative: bool`
+- `best_case_unit_economics_negative: bool` (`not best.unit_economics_positive`, i.e., `best.ltv_usd <= best_eff_cac`; canonical definition of "negative unit economics" for FR-012 and FR-018)
+- `required_funding_usd: float` (`>= 0.0`; deterministic base-scenario maximum cumulative cash shortfall over `rough_timeline_months`)
 - `computed_claims: list[Claim]` (stamped with canonical `formula_name` strings from the registry above)
 
 ---
@@ -101,7 +105,7 @@ Let `eff_price`, `eff_cac`, `eff_churn`, `eff_infra`, `eff_build` be the scenari
 - `claims: list[Claim]`
 - `numeric_figures: dict[str, float | None]`
 - `rebuttal_note: str | None`
-- `numeric_inputs_changed: bool` (used in Wave 4 to trigger CFO recomputation)
+- `numeric_inputs_changed: bool` (computed deterministically in Python only as `True` iff any key in `{"price_monthly_usd", "cac_usd", "monthly_churn_rate", "monthly_infra_usd", "build_cost_usd"}` changed `None`-ness or value by `> 1e-6` vs. Wave 1)
 
 ### `BlockerCategory` (Enum)
 - `NEGATIVE_UNIT_ECONOMICS`
@@ -144,7 +148,7 @@ Let `eff_price`, `eff_cac`, `eff_churn`, `eff_infra`, `eff_build` be the scenari
 - `unblock_or_kill_criteria: list[str]`
 - `url_check_disclosure: str` (mandatory constant)
 
-Deterministic arithmetic error verifier `count_cfo_arithmetic_errors(baseline_report, brief) -> int`: recomputes `compute_financial_model()` from `baseline_report.financial_inputs` + `brief` and counts scenario metric fields (`monthly_revenue_usd`, `monthly_burn_usd`, `runway_months`, `ltv_usd`, `ltv_cac_ratio`, `break_even_months`) differing by `> 1%` relative AND `> 0.05` absolute (or `None` vs numeric mismatch); Board runs always record `0`.
+Deterministic arithmetic error verifier `count_cfo_arithmetic_errors(financial_inputs, reported_scenarios, brief) -> int`: recomputes `compute_financial_model()` from `financial_inputs` + `brief` and counts scenario metric fields (`monthly_revenue_usd`, `monthly_burn_usd`, `runway_months`, `ltv_usd`, `ltv_cac_ratio`, `break_even_months`) differing by `> 1%` relative AND `> 0.05` absolute (or `None` vs numeric mismatch); MUST be run identically on both Board (`FinancialModelOutput`) and baseline (`BaselineReport`) outputs rather than hardcoding `0` for Board runs.
 
 ### `RunMetrics` & `SharedState`
 - `NodeExecutionEvent`: `node_name: str`, `wave: str`, `llm_calls: int`, `search_calls: int` (distinct primary Tavily queries), `search_retry_calls: int`, `fallback_search_calls: int`, `latency_seconds: float`, `hallucinated_citations_caught: int`, `status: Literal["OK", "RETRIED", "DEGRADED", "SKIPPED_BUDGET", "FAILED"]`

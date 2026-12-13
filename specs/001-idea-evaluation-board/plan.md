@@ -41,7 +41,7 @@ Build an adversarial multi-agent **Idea Evaluation Board** for pre-code **Founde
 | **V. Zero-Budget Resilience & Hard Run Caps** | **PASS** | `RunBudgetGuard` enforces `<= 14` calls, `<= 4` searches, `<= 180s` total / `40s` node, `Semaphore(2)`, reserved Judge/CEO headroom, NIM `enable_thinking` budgets, and `gemini-3.8-flash` → OpenRouter `:free` fallback. |
 | **VI. Domain Language & ADR Traceability** | **PASS** | All models, docs, and UI use `GLOSSARY.md` terms and align with ADRs `0001`–`0004`. |
 | **VII. Fair & Honest Comparative Evaluation** | **PASS** | `demo/runner.py` uses 5 unseen briefs, parity `baseline.py` (same model, snippets, schema, gatekeeper), shared label-stripped `renderer.py`, per-idea randomized `A`/`B`, and external blind scoring. |
-| **Minor Scope Note (Q4 vs. Constitution v2.0.0)** | **NOTED (No Violation)** | Constitution v2.0.0 mentions rejecting unstructured one-liners under Constraints; Q4 refined intake to 6 explicit field rules (allowing `$0` USD budget, positive integer months, and dropping the separate one-line rule). Design follows clarified `spec.md`. |
+| **Intake Alignment (Q4 & Constitution v2.0.1)** | **PASS** | Constitution v2.0.1 aligns intake constraints with the clarified 6-field rules in `spec.md` (allowing `$0` USD budget, >= 20 stripped characters per prose field, positive integer months, and dropping the separate one-line rule). |
 
 ## Project Structure
 
