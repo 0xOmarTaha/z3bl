@@ -1,0 +1,57 @@
+[
+  {
+    "id": "idea_01",
+    "title": "Cold-Chain Telemetry & Recall Audit SaaS for Regional Bakeries",
+    "failure_mode": "strong_niche_b2b_saas",
+    "business_type": "B2B SaaS",
+    "problem": "Regional wholesale bakeries lose $15k+ per batch when walk-in cooler sensors fail silently overnight before FDA inspections.",
+    "target_customer": "Regional wholesale bakeries and commissary kitchens with 5 to 40 delivery routes.",
+    "monetization_model": "Monthly B2B SaaS subscription at $149 per facility plus $15 per connected freezer sensor.",
+    "rough_budget_usd": 12000,
+    "rough_timeline_months": 4
+  },
+  {
+    "id": "idea_02",
+    "title": "Shared Household Grocery List & Pantry Tracker App",
+    "failure_mode": "crowded_consumer_free_incumbent",
+    "business_type": "Consumer App/SaaS",
+    "problem": "Roommates and busy families forget pantry staples and buy duplicate groceries during separate store trips.",
+    "target_customer": "Urban households and shared apartments aged 22 to 40 who shop weekly.",
+    "monetization_model": "Consumer freemium subscription at $6.99 per month for unlimited shared household lists.",
+    "rough_budget_usd": 4000,
+    "rough_timeline_months": 3
+  },
+  {
+    "id": "idea_03",
+    "title": "On-Demand Courier Dispatch for Independent Florists",
+    "failure_mode": "broken_unit_economics",
+    "business_type": "Marketplace",
+    "problem": "Independent flower shops struggle to fulfill same-day local deliveries without hiring full-time drivers.",
+    "target_customer": "Single-location neighborhood florists fulfilling 5 to 20 local bouquets per day.",
+    "monetization_model": "Flat $5 delivery fee charged to the florist per bouquet while paying gig drivers $14 per trip.",
+    "rough_budget_usd": 15000,
+    "rough_timeline_months": 6
+  },
+  {
+    "id": "idea_04",
+    "title": "AI Compliance Copilot for Boutique Export Brokers",
+    "failure_mode": "underspecified_assumption_heavy",
+    "business_type": "Other Digital",
+    "problem": "Small export brokers spend hours checking tariff codes and customs paperwork manually across spreadsheets.",
+    "target_customer": "Independent customs and freight brokers handling cross-border shipments.",
+    "monetization_model": "Usage-based or monthly digital workflow fee to be determined after initial pilot feedback.",
+    "rough_budget_usd": 0,
+    "rough_timeline_months": 6
+  },
+  {
+    "id": "idea_05",
+    "title": "Real-Time 4K Volumetric Video Streaming API for Tele-Surgery",
+    "failure_mode": "high_infra_technical_concept",
+    "business_type": "Developer Tool/API",
+    "problem": "Remote surgical proctors need sub-30ms 3D depth-camera streaming across hospital firewalls with zero packet loss.",
+    "target_customer": "Medical device training teams and surgical residency programs at teaching hospitals.",
+    "monetization_model": "Enterprise API license at $2,500 per operating room per month plus bandwidth overages.",
+    "rough_budget_usd": 8000,
+    "rough_timeline_months": 5
+  }
+]
