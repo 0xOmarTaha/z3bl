@@ -10,27 +10,27 @@
 
 ## Decision Logic & Deterministic Integrity
 
-- [ ] CHK001 Are the exact mathematical definitions and scenario multipliers (`worst`, `base`, `best`) for burn rate, runway, LTV:CAC, and break-even explicitly specified so independent developers cannot derive conflicting figures? [Completeness, Spec §FR-005, Data Model §2]
-- [ ] CHK002 Is the threshold defining a "negative" unit-economics outcome (e.g., `LTV:CAC < 1.0` vs. negative net margin or unachievable break-even) defined consistently across the Financial Model and Blocker specifications? [Consistency, Spec §FR-012, Spec §FR-018, Data Model §2]
-- [ ] CHK003 Are the criteria distinguishing a reasonable proxied **Assumption** from an unjustified critical **Assumption** unambiguously specified so the `Unjustified Critical Assumption` **Veto** is objectively auditable? [Clarity, Spec §FR-012, Spec §FR-013]
-- [ ] CHK004 Is the URL matching rule for the citation gatekeeper (exact verbatim match vs. normalization of trailing slashes, query parameters, or redirects) explicitly specified? [Clarity, Spec §FR-008, Gap]
-- [ ] CHK005 Are the four Neutral Judge rubric anchor bands (`0–25 Broken`, `26–50 Weak`, `51–75 Viable with Gaps`, `76–100 Strong`) defined with per-dimension scoring descriptors, and is the ±3-point repeat-run consistency tolerance tied to a specified fixture count? [Completeness, Measurability, Spec §FR-016, Spec §SC-007]
+- [ x ] CHK001 Are the exact mathematical definitions and scenario multipliers (`worst`, `base`, `best`) for burn rate, runway, LTV:CAC, and break-even explicitly specified so independent developers cannot derive conflicting figures? [Completeness, Spec §FR-005, Data Model §2]
+- [ x ] CHK002 Is the threshold defining a "negative" unit-economics outcome (e.g., `LTV:CAC < 1.0` vs. negative net margin or unachievable break-even) defined consistently across the Financial Model and Blocker specifications? [Consistency, Spec §FR-012, Spec §FR-018, Data Model §2]
+- [ x ] CHK003 Are the criteria distinguishing a reasonable proxied **Assumption** from an unjustified critical **Assumption** unambiguously specified so the `Unjustified Critical Assumption` **Veto** is objectively auditable? [Clarity, Spec §FR-012, Spec §FR-013]
+- [ x ] CHK004 Is the URL matching rule for the citation gatekeeper (exact verbatim match vs. normalization of trailing slashes, query parameters, or redirects) explicitly specified? [Clarity, Spec §FR-008, Gap]
+- [ x ] CHK005 Are the four Neutral Judge rubric anchor bands (`0–25 Broken`, `26–50 Weak`, `51–75 Viable with Gaps`, `76–100 Strong`) defined with per-dimension scoring descriptors, and is the ±3-point repeat-run consistency tolerance tied to a specified fixture count? [Completeness, Measurability, Spec §FR-016, Spec §SC-007]
 
 ## Orchestration, Debate Routing & Failure Resilience
 
-- [ ] CHK006 Are the exact numeric fields and change-detection criteria that trigger CFO re-execution during a **Debate Round** (when CTO or CMO updates numbers) unambiguously specified? [Clarity, Spec §FR-015, Data Model §3]
-- [ ] CHK007 Are the exact boundaries of the reserved Neutral Judge and CEO budget (minimum calls and wall-clock headroom) documented consistently across the specification, contracts, and operational constraints? [Consistency, Spec §FR-020, Contract §graph-state-and-events]
-- [ ] CHK008 Is the required failure behavior specified when a stage produces malformed structured output (distinct from a timeout) after exhausting its single retry allowance? [Coverage, Edge Case, Gap]
-- [ ] CHK009 Are resolution rules explicitly defined for multi-**Veto** combinations (e.g., one `Resolved` and one `Standing`, or mixed fatal and standard **Blockers** with and without defaulted financial inputs)? [Completeness, Edge Case, Spec §FR-015, Spec §FR-018]
-- [ ] CHK010 Are the visibility conditions and required message contents for `"Degraded Grounding"`, `"Debate Not Completed"`, and `"Incomplete Run"` states consistent between the specification and interface contracts? [Consistency, Spec §FR-011, Spec §FR-020, Contract §graph-state-and-events]
+- [ x ] CHK006 Are the exact numeric fields and change-detection criteria that trigger CFO re-execution during a **Debate Round** (when CTO or CMO updates numbers) unambiguously specified? [Clarity, Spec §FR-015, Data Model §3]
+- [ x ] CHK007 Are the exact boundaries of the reserved Neutral Judge and CEO budget (minimum calls and wall-clock headroom) documented consistently across the specification, contracts, and operational constraints? [Consistency, Spec §FR-020, Contract §graph-state-and-events]
+- [ x ] CHK008 Is the required failure behavior specified when a stage produces malformed structured output (distinct from a timeout) after exhausting its single retry allowance? [Coverage, Edge Case, Gap]
+- [ x ] CHK009 Are resolution rules explicitly defined for multi-**Veto** combinations (e.g., one `Resolved` and one `Standing`, or mixed fatal and standard **Blockers** with and without defaulted financial inputs)? [Completeness, Edge Case, Spec §FR-015, Spec §FR-018]
+- [ x ] CHK010 Are the visibility conditions and required message contents for `"Degraded Grounding"`, `"Debate Not Completed"`, and `"Incomplete Run"` states consistent between the specification and interface contracts? [Consistency, Spec §FR-011, Spec §FR-020, Contract §graph-state-and-events]
 
 ## Founder Intake, UI Disclosures & Blind Comparative Demo
 
-- [ ] CHK011 Is the minor wording conflict between the clarified 6-field intake rules (accepting `$0` USD budget and dropping the separate single-line rule) and the earlier constitution constraint text resolved before task breakdown? [Conflict, Spec §FR-001, Spec §FR-002, Constitution §Technical Constraints]
-- [ ] CHK012 Are intake boundary rules specified for whitespace-only prose fields, non-English submissions, upper bounds on budget/timeline, and decimal values in the integer month timeline field? [Edge Case, Completeness, Spec §FR-001, Spec §FR-002, Gap]
-- [ ] CHK013 Are the exact sections and label-stripping rules of the shared comparative report template specified so neither structural differences nor debate/role artifacts reveal **Board** vs. baseline identity during blind review? [Completeness, Clarity, Spec §FR-021, Spec §FR-022, Contract §cli-and-demo-artifacts]
-- [ ] CHK014 Are objective scoring criteria defined for all four blind-demo metrics — especially what qualifies as a "cross-functional contradiction surfaced" and a "concrete unblock/kill criterion" — so external reviewers score consistently? [Measurability, Clarity, Spec §FR-022, Spec §SC-008]
-- [ ] CHK015 Is the optionality boundary for the lowest-priority in-app comparative summary view explicitly stated so the team knows whether omitting it still meets all mandatory MVP acceptance criteria? [Clarity, Scope, Spec §FR-022, Spec §SC-008]
+- [ x ] CHK011 Is the minor wording conflict between the clarified 6-field intake rules (accepting `$0` USD budget and dropping the separate single-line rule) and the earlier constitution constraint text resolved before task breakdown? [Conflict, Spec §FR-001, Spec §FR-002, Constitution §Technical Constraints]
+- [ x ] CHK012 Are intake boundary rules specified for whitespace-only prose fields, non-English submissions, upper bounds on budget/timeline, and decimal values in the integer month timeline field? [Edge Case, Completeness, Spec §FR-001, Spec §FR-002, Gap]
+- [ x ] CHK013 Are the exact sections and label-stripping rules of the shared comparative report template specified so neither structural differences nor debate/role artifacts reveal **Board** vs. baseline identity during blind review? [Completeness, Clarity, Spec §FR-021, Spec §FR-022, Contract §cli-and-demo-artifacts]
+- [ x ] CHK014 Are objective scoring criteria defined for all four blind-demo metrics — especially what qualifies as a "cross-functional contradiction surfaced" and a "concrete unblock/kill criterion" — so external reviewers score consistently? [Measurability, Clarity, Spec §FR-022, Spec §SC-008]
+- [ x ] CHK015 Is the optionality boundary for the lowest-priority in-app comparative summary view explicitly stated so the team knows whether omitting it still meets all mandatory MVP acceptance criteria? [Clarity, Scope, Spec §FR-022, Spec §SC-008]
 
 ## Notes
 
