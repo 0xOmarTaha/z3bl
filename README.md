@@ -1,81 +1,272 @@
 # Idea Evaluation Board
 
-A multi-role advisory system that stress-tests early-stage English-language digital and SaaS startup concepts for pre-code Founders before they invest engineering effort.
+An adversarial multi-role advisory system that stress-tests early-stage, English-language digital and SaaS startup concepts for pre-code **Founders** before they invest engineering effort. Six specialized **Board** roles run in five deterministic LangGraph waves, combining live web research, closed-form Python financial modeling, strict URL-provenance gatekeeping, a conditional single **Debate Round**, and locked rubric scoring.
 
-## Current status
+For a non-technical walkthrough of the system, see [docs/project-guide.md](docs/project-guide.md).
 
-The `main` branch currently holds the project constitution (v2.0.0), domain glossary, architecture decision records (ADRs), contributor workflow docs, and the `001-idea-evaluation-board` specification, plan, data model, contracts, and task list. The Python package (`src/idea_board/`), `pyproject.toml`, and `tests/` have not been implemented yet; all tasks in [tasks.md](specs/001-idea-evaluation-board/tasks.md) remain open. See [plan.md](specs/001-idea-evaluation-board/plan.md) for the target source layout and [quickstart.md](specs/001-idea-evaluation-board/quickstart.md) for the planned setup and validation commands.
+## Contents
 
-## Scope and intake
+- [Quickstart](#quickstart)
+- [Configuration](#configuration)
+- [How the Board Works](#how-the-board-works)
+- [Evidence Provenance, Runtime Caps & Degradation](#evidence-provenance-runtime-caps--degradation)
+- [CLI & Programmatic Usage](#cli--programmatic-usage)
+- [Testing & Quality Gates](#testing--quality-gates)
+- [Repository Structure](#repository-structure)
+- [Documentation & Governance](#documentation--governance)
 
-Pre-code Founders submit a structured one-page Idea Brief with six required fields for an English-language, global digital or SaaS concept:
+## Quickstart
 
-- Business Type: `B2B SaaS`, `Consumer App/SaaS`, `Marketplace`, `Developer Tool/API`, or `Other Digital`
-- Problem: at least 20 characters
-- Target Customer: at least 20 characters
-- Monetization Model: at least 20 characters
-- Rough Budget: non-negative number in USD (`0` is accepted)
-- Rough Timeline: positive integer in months
+### Prerequisites
 
-Submissions that fail any field rule are rejected before evaluation starts, with each failing field listed.
+- Python `>= 3.11` (developed and tested on Python `3.11.9`)
+- [`uv`](https://docs.astral.sh/uv/) package manager
+- Free-tier API keys for live runs (the offline test suite requires no keys)
 
-The MVP explicitly excludes full-page web scraping (such as Firecrawl or Playwright), arbitrary LLM code-execution sandboxes, authentication, persistent history databases, multi-turn post-verdict chat, custom PDF styling, and Arabic/MENA localization.
+### Install
 
-## Architecture and wave execution
+```bash
+git clone https://github.com/0xOmarTaha/z3bl.git
+cd z3bl
+uv sync
+```
 
-The Board has six specialist roles: CTO, CMO, CFO, Critic, Neutral Judge, and CEO. Evaluation runs in five deterministic waves over a shared LangGraph state (`SharedState`), where `brief` is immutable and `search_ledger` and `degraded_tools` use append-only reducers:
+### Run offline tests (no API keys required)
 
-1. Wave 1 runs CTO (technical feasibility) and CMO (market and competitor research) in parallel on the Idea Brief and appends retrieved search results to `search_ledger`.
-2. Wave 2 runs CFO using Wave 1's typed outputs and fixed Python formulas for burn rate, runway, LTV:CAC, break-even timeline, and best/base/worst sensitivity scenarios. CFO tags each financial input (`price`, `cac`, `churn`, `monthly_infra`, `build_cost`) with its provenance (`Sourced`, `Assumption`, or `Defaulted Assumption`), applies documented business-type benchmark defaults when neither the Idea Brief nor Wave 1 research supplies a numeric value, marks every defaulted input in the interface, and computes an explicit Assumption Ratio.
-3. Wave 3 runs Critic to audit Wave 1 and Wave 2 outputs for cross-functional contradictions and unsupported Claims. Critic can raise a Veto only when backed by a categorized Blocker: `Negative Unit Economics`, `Entrenched Free Incumbent`, `Unjustified Critical Assumption`, or `Technical Infeasibility`. Reasonable proxied Assumptions do not trigger an `Unjustified Critical Assumption` Veto.
-4. Wave 4 skips straight to Neutral Judge (`0` rounds) when Critic raises no open Veto and no high-severity challenge. Otherwise it runs at most one targeted Debate Round (`max_rounds = 1`): challenged CTO and CMO roles respond in parallel, CFO runs whenever CFO was directly challenged or CTO/CMO changed numeric figures, and Critic marks each Veto as `Resolved` or `Standing`.
-5. Wave 5 runs a `temperature = 0` Neutral Judge against a four-anchor rubric (`0-25 Broken`, `26-50 Weak`, `51-75 Viable with Gaps`, `76-100 Strong`) weighted across Market & Demand (30%), Unit Economics (25%), Technical Feasibility (20%), and Risk & Defensibility (25%). Python aggregates those sub-scores into a 0-100 Score mapped to `GO` (>= 70.0), `PIVOT` (45.0-69.9), or `KILL` (< 45.0). Standing Vetoes constrain the Verdict: `Negative Unit Economics` forces `KILL` only if unit economics remain negative in the best-case scenario with no defaulted inputs driving that metric, `Technical Infeasibility` forces `KILL` only if Technical Feasibility is <= 25, and all other standing Vetoes cap `GO` at `PIVOT`. CEO then writes the executive synthesis and concrete unblock or kill criteria without altering the locked Score or Verdict.
+```bash
+uv run pytest
+```
 
-## Evidence provenance and graceful degradation
+### Configure credentials and launch the Founder UI
 
-Every Claim carries a provenance tag (`Sourced`, `Computed`, or `Assumption`) and a confidence level (`High`, `Medium`, or `Low`). `Computed` is stamped exclusively by the deterministic CFO Python engine. Any `Sourced` Claim or financial input citing a URL absent from `search_ledger` is automatically downgraded to `Assumption` with `Low` confidence and counted in the downgraded-citation metric.
+```bash
+cp .env.example .env
+# Populate API keys in .env (never commit .env or .streamlit/secrets.toml)
+uv run python -m idea_board.cli.smoke_test
+uv run streamlit run src/idea_board/ui/app.py
+```
 
-URL checks confirm that a cited link appeared in search results retrieved during the same run; they do not verify that the linked page semantically supports the Claim.
+On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
 
-When primary external search fails, times out, or returns zero results, the system retries once and attempts fallback search (Serper or DuckDuckGo). If search remains unavailable, the evaluation finishes without crashing, marks affected Claims as `Assumption` with `Low` confidence, records the degraded tool in `degraded_tools`, and displays a "Degraded Grounding" warning banner in the Streamlit UI.
+## Configuration
 
-## Planned stack, runtime caps, and quality gates
+Settings are loaded from `.env` (or process environment variables) by `get_settings()` in [`src/idea_board/config.py`](src/idea_board/config.py). Template keys live in [`.env.example`](.env.example).
 
-The implementation plan and ADR-0004 specify a Python 3.11.9 stack managed with `uv`, using LangGraph, Pydantic v2, and a Streamlit UI that streams wave updates:
+| Variable | Required for live runs | Purpose |
+| --- | --- | --- |
+| `NVIDIA_API_KEY` | Yes (primary LLM) | NVIDIA NIM (`https://integrate.api.nvidia.com/v1`), model `nvidia/nemotron-3-ultra-550b-a55b` |
+| `GEMINI_API_KEY` | Yes (secondary LLM) | Google AI Studio fallback, model `gemini-3.8-flash` |
+| `OPENROUTER_API_KEY` | Yes (emergency LLM) | OpenRouter (`https://openrouter.ai/api/v1`), model `nvidia/nemotron-3-ultra-550b-a55b:free` |
+| `TAVILY_API_KEY` | Yes (primary search) | Tavily web search for Wave 1 CTO/CMO grounding |
+| `SERPER_API_KEY` | Optional | Serper (`https://google.serper.dev/search`) search fallback before DuckDuckGo (`ddgs`, no key required) |
+| `DEGRADE_SEARCH_TEST` | Optional (`false`) | Set to `true` (`1`/`yes`/`on`) to default the Streamlit UI's simulated search-outage toggle on |
 
-- Primary LLM: `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA NIM (`https://integrate.api.nvidia.com/v1`), with `chat_template_kwargs` setting `enable_thinking: false` for fast extraction and budgeted reasoning (`1024` tokens for standard analytical nodes, `2048` for Critic)
-- Fallback LLMs: `gemini-3.8-flash` (Google AI Studio free tier) as secondary fallback, and OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` strictly as emergency fallback (50 RPD cap); Groq free tier is excluded as primary due to its ~8,000 TPM cap
-- Search: Tavily primary with Serper and DuckDuckGo fallbacks
+Streamlit theming (dual light/dark Geist theme) is configured in [`.streamlit/config.toml`](.streamlit/config.toml).
 
-Each run enforces hard operational caps: `$0.00` API cost, concurrency capped at 2 with exponential backoff on `429`, at most 14 LLM calls (9 clean, 13 worst-case debate, 1 JSON-repair buffer), at most 4 primary Tavily searches (at most 3 CMO and 1 CTO), a 180-second total timeout, and 40 seconds per stage. Dedicated budget (2 LLM calls and 60 seconds) is reserved for Neutral Judge and CEO so retries and debate cannot starve final scoring. Provider credentials belong in environment variables (such as `.env`) and must never be committed.
+## How the Board Works
 
-Before demo freeze, the constitution requires a Day-1 and pre-demo live provider smoke test, an offline deterministic test suite, a Neutral Judge repeat-run consistency check, and a blind five-idea comparative demo. The comparative demo evaluates five original unseen Idea Briefs through both the Board and a parity single-pass baseline (receiving the same model, search snippets, structured output rules, URL-existence check, and label-stripped template with per-idea randomized `System A` and `System B` labels), scored blindly by external reviewers across four criteria (downgraded unverified URLs, financial arithmetic errors, cross-functional contradictions surfaced, and concrete unblock or kill criteria) and framed as a qualitative comparative demonstration.
+### 1. Structured Idea Brief intake
 
-## Issue tracking and governance
+Before any LLM or search call executes, `validate_idea_brief()` in [`src/idea_board/domain/models.py`](src/idea_board/domain/models.py) validates six required fields:
 
-Project governance lives in [constitution.md](.specify/memory/constitution.md), and canonical domain terminology is defined in [GLOSSARY.md](GLOSSARY.md). Specs and vertical tracer-bullet tickets are tracked in GitHub Issues on `0xOmarTaha/z3bl` via the `gh` CLI using five canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See [issue-tracker.md](docs/agents/issue-tracker.md) and [triage-labels.md](docs/agents/triage-labels.md) for conventions.
-
-## Repository layout
-
-| File | Purpose |
+| Field | Rule |
 | --- | --- |
-| [GLOSSARY.md](GLOSSARY.md) | Canonical domain terms and terms to avoid |
-| [.specify/memory/constitution.md](.specify/memory/constitution.md) | Project constitution (v2.0.0) and quality gates |
-| [AGENTS.md](AGENTS.md) | Agent workflow pointers for issues, triage labels, and domain docs |
-| [docs/adr/0001-wave-based-parallelism.md](docs/adr/0001-wave-based-parallelism.md) | Wave-based parallelism and bounded debate decision |
+| `business_type` | One of `B2B SaaS`, `Consumer App/SaaS`, `Marketplace`, `Developer Tool/API`, `Other Digital` |
+| `problem` | At least 20 non-whitespace characters |
+| `target_customer` | At least 20 non-whitespace characters |
+| `monetization_model` | At least 20 non-whitespace characters |
+| `rough_budget_usd` | Finite number from `0` to `100,000,000` USD (`0` is valid; booleans rejected) |
+| `rough_timeline_months` | Integer from `1` to `120` months (booleans and floats rejected) |
+
+Invalid submissions return field-specific errors immediately without entering the graph.
+
+**Out of scope for this MVP:** full-page web scraping, arbitrary LLM code execution, user authentication, persistent run history databases, post-verdict multi-turn chat, custom PDF styling, and non-English localization.
+
+### 2. Five-wave LangGraph pipeline
+
+The **Board** runs six specialist roles (CTO, CMO, CFO, Critic, Neutral Judge, CEO) over a typed LangGraph `SharedState` ([`src/idea_board/graph/state.py`](src/idea_board/graph/state.py)) where `brief` is immutable and `search_ledger`, `degraded_tools`, and `node_events` use append-only reducers.
+
+```mermaid
+flowchart LR
+    Brief["Idea Brief"] --> W1["Wave 1: CTO + CMO (parallel)"]
+    W1 --> W2["Wave 2: CFO deterministic model"]
+    W2 --> W3["Wave 3: Critic Blocker/Veto audit"]
+    W3 -->|No open Veto or HIGH challenge| W5["Wave 5: Judge Score -> Veto cap -> CEO Verdict"]
+    W3 -->|Open Veto or HIGH challenge| Admit["Wave 4: Debate Round admission"]
+    Admit -->|Budget sufficient| Rebut["Challenged rebuttals -> Critic re-eval"]
+    Admit -->|Reserved budget hit| W5
+    Rebut --> W5
+    W1 -.->|Core stage failure| Inc["Incomplete Run (no Score/Verdict)"]
+    W2 -.->|Core stage failure| Inc
+    W3 -.->|Core stage failure| Inc
+```
+
+- **Wave 1 — CTO & CMO (parallel):** Run bounded query generation, search, and synthesis concurrently (`<= 1` primary search for CTO, `<= 3` for CMO), appending raw snippets to `search_ledger`.
+- **Wave 2 — Deterministic CFO:** Validates any `SOURCED` financial URLs against `search_ledger`, then runs `compute_financial_model()` ([`src/idea_board/domain/cfo_engine.py`](src/idea_board/domain/cfo_engine.py)) over five inputs (`price_monthly_usd`, `cac_usd`, `monthly_churn_rate`, `monthly_infra_usd`, `build_cost_usd`). Missing numeric values fall back to documented per-`BusinessType` benchmark defaults ([`src/idea_board/domain/benchmarks.py`](src/idea_board/domain/benchmarks.py)), flagged as `DEFAULTED_ASSUMPTION`. Python computes burn rate, runway, `required_funding_usd` (base-case max cumulative cash shortfall over `rough_timeline_months`), LTV:CAC, break-even months, Worst/Base/Best scenarios, and `assumption_ratio`.
+- **Wave 3 — Critic:** Audits Wave 1 and Wave 2 outputs for cross-functional contradictions and unsupported **Claims**. Raises a **Veto** only when backed by a categorized **Blocker**: `Negative Unit Economics`, `Entrenched Free Incumbent`, `Unjustified Critical Assumption`, or `Technical Infeasibility`.
+- **Wave 4 — Conditional Debate Round (`max_rounds = 1`):** Skipped when no `OPEN` **Veto** and no `HIGH` challenge exist. When triggered, `debate_admit_node` verifies that Neutral Judge + CEO reserved headroom remains; otherwise debate is skipped with `debate_not_completed = True` and open **Vetoes** marked `STANDING`. Admitted rebuttals run challenged CTO/CMO in parallel, re-run CFO if directly challenged or if upstream numeric inputs changed, and finish with `critic_reeval_node` resolving or preserving each **Veto** as `STANDING`.
+- **Wave 5 — Neutral Judge, Veto Cap Resolver & CEO:**
+  - `neutral_judge_node` runs at `temperature = 0` against a four-anchor rubric (`0–25 Broken`, `26–50 Weak`, `51–75 Viable with Gaps`, `76–100 Strong`) weighted across Market & Demand (`30%`), Unit Economics (`25%`), Technical Feasibility (`20%`), and Risk & Defensibility (`25%`).
+  - `score_veto_resolver_node` ([`src/idea_board/domain/scoring.py`](src/idea_board/domain/scoring.py)) computes the `0–100` **Score**, maps the base **Verdict** (`GO >= 70.0`, `PIVOT 45.0–69.9`, `KILL < 45.0`), and applies conditional `STANDING` **Veto** caps:
+    - `Negative Unit Economics` forces `KILL` only when best-case unit economics are negative **and** no defaulted inputs drive unit economics; otherwise caps at `PIVOT`.
+    - `Technical Infeasibility` forces `KILL` only when Technical Feasibility `<= 25`; otherwise caps at `PIVOT`.
+    - All other `STANDING` **Vetoes** cap `GO` at `PIVOT`.
+  - `ceo_node` writes the executive summary and concrete unblock or kill criteria without altering the locked **Score** or **Verdict**.
+
+## Evidence Provenance, Runtime Caps & Degradation
+
+### Citation gatekeeper
+
+Every **Claim** is typed with provenance (`SOURCED`, `COMPUTED`, or `ASSUMPTION`) and confidence (`HIGH`, `MEDIUM`, or `LOW`). In [`src/idea_board/domain/gatekeeper.py`](src/idea_board/domain/gatekeeper.py):
+
+- `COMPUTED` is reserved exclusively for the Python CFO engine; any LLM-emitted `COMPUTED` **Claim** is downgraded to `ASSUMPTION (LOW)` with `formula_name = None`.
+- `SOURCED` **Claims** and `SOURCED` financial inputs are checked by exact case-sensitive string match (after stripping outer whitespace) against raw `SearchResult.url` entries in `search_ledger`. Unmatched URLs are downgraded to `ASSUMPTION (LOW)` (`downgraded_from_sourced = True`) and counted in `hallucinated_citations_caught`.
+- Every report displays the mandatory disclosure from [`src/idea_board/config.py`](src/idea_board/config.py):
+  > *"Citation check verifies that cited URLs appeared in retrieved search results for this run; it does not verify that the linked page semantically supports the claim."*
+
+### Hard runtime caps & provider fallback
+
+Enforced by `RunBudgetGuard` ([`src/idea_board/llm/budget.py`](src/idea_board/llm/budget.py)) and `BoardLLMClient` ([`src/idea_board/llm/client.py`](src/idea_board/llm/client.py)):
+
+| Guard | Value | Source |
+| --- | --- | --- |
+| Total LLM calls per run | `<= 14` | `MAX_LLM_CALLS` |
+| Primary searches per run | `<= 4` (`<= 3` CMO, `<= 1` CTO) | `MAX_PRIMARY_SEARCHES`, `MAX_CMO_SEARCHES`, `MAX_CTO_SEARCHES` |
+| Search retry / fallback counters | `<= 4` retries, `<= 4` fallbacks (separate from primary quota) | `MAX_SEARCH_RETRIES`, `MAX_FALLBACK_SEARCHES` |
+| Total run wall-clock cap | `<= 180.0s` | `MAX_TOTAL_RUNTIME_SECONDS` |
+| Per-stage wall-clock cap | `<= 40.0s` | `MAX_NODE_TIMEOUT_SECONDS` |
+| Max concurrent LLM calls | `2` (with backoff on `429`) | `MAX_CONCURRENT_LLM_CALLS` |
+| Reserved Neutral Judge + CEO headroom | `2` calls, `60.0s` (+ `30.0s` debate headroom) | `RESERVED_JUDGE_CEO_CALLS`, `RESERVED_JUDGE_CEO_SECONDS`, `MIN_DEBATE_TIME_HEADROOM_SECONDS` |
+| Max Debate Rounds | `1` | `MAX_DEBATE_ROUNDS` |
+
+- **LLM fallback chain:** NVIDIA NIM (`nvidia/nemotron-3-ultra-550b-a55b`) -> Google AI Studio (`gemini-3.8-flash`) -> OpenRouter (`nvidia/nemotron-3-ultra-550b-a55b:free`), with `<think>`/code-fence stripping and structured JSON repair. Per the operational amendment in [ADR-0004](docs/adr/0004-zero-budget-llm-stack-and-caps.md), `FAST_EXTRACT_KWARGS`, `STANDARD_REASONING_KWARGS`, and `CRITIC_REASONING_KWARGS` default to `{"enable_thinking": False}` to stay within the 40s/180s caps on free-tier NIM, while `SMOKE_REASONING_KWARGS` uses `{"enable_thinking": True, "reasoning_budget": 256}` in the smoke test.
+- **Search degradation:** Each failed/empty Tavily query retries once, then falls back to Serper (if `SERPER_API_KEY` is set) and DuckDuckGo (`ddgs`). On total search outage, the run completes without crashing, marks affected **Claims** as `ASSUMPTION (LOW)`, appends `"tavily"` to `degraded_tools`, and displays a **Degraded Grounding** banner in the UI.
+- **Core stage failure:** If a required core stage exhausts retries, times out, or fails structured parsing, the graph routes to `incomplete_node` and emits `FinalDecision(status="INCOMPLETE", score=None, base_verdict=None, final_verdict=None)` instead of fabricating a **Score** or **Verdict**.
+
+## CLI & Programmatic Usage
+
+### Live provider smoke test
+
+Verifies NVIDIA NIM (including thinking-mode parsing), Gemini, OpenRouter, Tavily, DuckDuckGo, and Serper (when `SERPER_API_KEY` is set). Exits `0` if every checked provider passes, or `1` if any check fails:
+
+```bash
+uv run python -m idea_board.cli.smoke_test
+```
+
+### Neutral Judge consistency check
+
+Runs `neutral_judge_node` repeatedly at `temperature = 0` against two fixed fixtures and verifies weighted **Score** spread stays within `<= 3.0` points (exits `0` on pass, `1` on fail):
+
+```bash
+uv run python -m idea_board.demo.runner --mode consistency --repeats 3
+```
+
+### Blind 5-idea comparative demo
+
+Evaluates the five curated unseen **Idea Briefs** in [`fixtures/unseen_ideas.json`](fixtures/unseen_ideas.json) through both the **Board** and a parity single-pass baseline (sharing identical Wave 1 search snippets and the same URL gatekeeper), writing anonymized `idea_01..05_system_{A,B}.md`, `blind_scoring_sheet.md`, and a separate `reveal_key.json`:
+
+```bash
+uv run python -m idea_board.demo.runner --mode blind-demo --out artifacts/demo/latest
+```
+
+Optional flags on `idea_board.demo.runner`: `--fixtures <path>` (default `fixtures/unseen_ideas.json`), `--seed <int>` (deterministic `System A`/`System B` assignment), `--repeats <int>` (default `3`, used in `consistency` mode).
+
+### Streamlit Founder dashboard
+
+```bash
+uv run streamlit run src/idea_board/ui/app.py
+```
+
+The UI supports sample **Idea Brief** loading, field-level intake validation, live wave streaming, CFO sensitivity tables and charts, Critic **Veto** / **Debate Round** inspection, Markdown report export, a sidebar toggle for simulated search failure (`DEGRADE_SEARCH_TEST`), and a read-only Comparative Demo summary tab.
+
+### Programmatic usage (including error paths)
+
+```python
+from idea_board.domain.models import validate_idea_brief
+from idea_board.graph.workflow import run_board_evaluation
+
+brief, errors = validate_idea_brief(
+    {
+        "business_type": "B2B SaaS",
+        "problem": "Manual invoice reconciliation slows down small bookkeeping teams every month.",
+        "target_customer": "Independent accounting practices with 2 to 15 staff in North America.",
+        "monetization_model": "Tiered monthly subscription starting at $49 per seat.",
+        "rough_budget_usd": 0.0,
+        "rough_timeline_months": 6,
+    }
+)
+
+if errors or brief is None:
+    # Intake validation fails fast before any LLM or search call runs.
+    raise ValueError(f"Invalid Idea Brief: {errors}")
+
+# Requires configured provider API keys in .env (or injected offline fakes).
+final_snapshot = {}
+for event in run_board_evaluation(brief):
+    print(f"[{event.wave}] {event.node_name}: {event.status} ({event.elapsed_seconds}s)")
+    final_snapshot = event.state_snapshot
+
+decision = final_snapshot.get("final_decision")
+if decision is None or decision.status == "INCOMPLETE":
+    failed_stage = final_snapshot.get("failed_stage")
+    print(f"Run halted as INCOMPLETE at stage: {failed_stage}")
+else:
+    print(f"Score: {decision.score}/100 | Verdict: {decision.final_verdict}")
+```
+
+## Testing & Quality Gates
+
+The deterministic offline test suite runs with zero live API calls (`144` tests across 12 unit and integration modules, including in-process Streamlit `AppTest` coverage):
+
+```bash
+uv run pytest -v
+```
+
+**Current status against [`specs/001-idea-evaluation-board/tasks.md`](specs/001-idea-evaluation-board/tasks.md):**
+
+- Implemented and verified offline: `T001`–`T038` and convergence fixes `T042`–`T049`.
+- Pending live-credential / external review gates: `T039` (live provider smoke test), `T040` (live Neutral Judge consistency and 5-idea blind-demo execution), and `T041` (external blind review scoring).
+
+## Repository Structure
+
+```text
+.
+├── .streamlit/config.toml            # Dual light/dark Streamlit BI theme
+├── .env.example                      # Environment variable template
+├── pyproject.toml                    # Python >=3.11 package & pytest config (uv)
+├── fixtures/unseen_ideas.json        # 5 unseen Idea Briefs for blind demo
+├── src/idea_board/
+│   ├── config.py                     # Model IDs, NIM presets, hard caps, Settings
+│   ├── domain/                       # models, benchmarks, cfo_engine, gatekeeper, scoring
+│   ├── graph/                        # SharedState, BoardNodes, LangGraph workflow
+│   ├── llm/                          # RunBudgetGuard, BoardLLMClient, role prompts
+│   ├── tools/                        # SearchClient (Tavily -> retry -> Serper/DDG)
+│   ├── demo/                         # Parity baseline, label-stripped renderer, CLI runner
+│   ├── cli/                          # Live provider smoke test CLI
+│   └── ui/                           # Streamlit Founder app & view_model helpers
+├── tests/
+│   ├── unit/                         # Intake, budget, CFO, gatekeeper, scoring, LLM, search, CLI, UI
+│   └── integration/                  # Graph routing, blind demo parity, Streamlit AppTest
+├── docs/                             # Project guide, ADRs 0001-0004, agent workflow docs
+└── specs/001-idea-evaluation-board/  # Spec, plan, data model, contracts, tasks, quickstart
+```
+
+## Documentation & Governance
+
+| Document | Purpose |
+| --- | --- |
+| [docs/project-guide.md](docs/project-guide.md) | Non-technical A-to-Z walkthrough and engineering overview |
+| [GLOSSARY.md](GLOSSARY.md) | Canonical domain terminology and avoided synonyms |
+| [.specify/memory/constitution.md](.specify/memory/constitution.md) | Project constitution (`v2.0.1`) and quality gates |
+| [docs/adr/0001-wave-based-parallelism.md](docs/adr/0001-wave-based-parallelism.md) | Wave-based parallelism and bounded Debate Round |
 | [docs/adr/0002-neutral-judge-scoring-and-scoped-veto.md](docs/adr/0002-neutral-judge-scoring-and-scoped-veto.md) | Neutral Judge rubric scoring and scoped Veto rules |
 | [docs/adr/0003-deterministic-cfo-engine-and-url-provenance-gatekeeper.md](docs/adr/0003-deterministic-cfo-engine-and-url-provenance-gatekeeper.md) | Deterministic CFO engine and URL-existence gatekeeper |
-| [docs/adr/0004-zero-budget-llm-stack-and-caps.md](docs/adr/0004-zero-budget-llm-stack-and-caps.md) | Zero-budget LLM stack, fallbacks, and run caps |
-| [docs/agents/domain.md](docs/agents/domain.md) | Domain documentation conventions |
-| [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) | GitHub Issues conventions via `gh` |
-| [docs/agents/triage-labels.md](docs/agents/triage-labels.md) | Canonical triage label mapping |
-| [specs/001-idea-evaluation-board/spec.md](specs/001-idea-evaluation-board/spec.md) | Feature specification, requirements, and acceptance scenarios |
-| [specs/001-idea-evaluation-board/plan.md](specs/001-idea-evaluation-board/plan.md) | Architecture plan and target source layout |
+| [docs/adr/0004-zero-budget-llm-stack-and-caps.md](docs/adr/0004-zero-budget-llm-stack-and-caps.md) | Zero-budget LLM stack, fallbacks, caps, and NIM operational amendment |
+| [specs/001-idea-evaluation-board/spec.md](specs/001-idea-evaluation-board/spec.md) | Feature specification and acceptance scenarios |
 | [specs/001-idea-evaluation-board/data-model.md](specs/001-idea-evaluation-board/data-model.md) | Pydantic schemas, constraints, and state reducers |
-| [specs/001-idea-evaluation-board/research.md](specs/001-idea-evaluation-board/research.md) | Technical research and design decisions |
-| [specs/001-idea-evaluation-board/tasks.md](specs/001-idea-evaluation-board/tasks.md) | Ordered implementation task list |
-| [specs/001-idea-evaluation-board/quickstart.md](specs/001-idea-evaluation-board/quickstart.md) | Planned setup, smoke test, and validation commands |
 | [specs/001-idea-evaluation-board/contracts/graph-state-and-events.md](specs/001-idea-evaluation-board/contracts/graph-state-and-events.md) | LangGraph state and streaming event contract |
-| [specs/001-idea-evaluation-board/contracts/cli-and-demo-artifacts.md](specs/001-idea-evaluation-board/contracts/cli-and-demo-artifacts.md) | CLI runner and demo artifact contract |
-| [specs/001-idea-evaluation-board/checklists/requirements.md](specs/001-idea-evaluation-board/checklists/requirements.md) | Specification quality checklist |
-| [specs/001-idea-evaluation-board/checklists/pre-implementation.md](specs/001-idea-evaluation-board/checklists/pre-implementation.md) | Pre-implementation readiness checklist |
+| [specs/001-idea-evaluation-board/contracts/cli-and-demo-artifacts.md](specs/001-idea-evaluation-board/contracts/cli-and-demo-artifacts.md) | CLI runner and blind demo artifact contract |
+| [specs/001-idea-evaluation-board/quickstart.md](specs/001-idea-evaluation-board/quickstart.md) | End-to-end validation commands |
+| [AGENTS.md](AGENTS.md) | Agent workflow pointers for issues, triage labels, and domain docs |
+
+Issues are tracked on GitHub (`0xOmarTaha/z3bl`) via `gh` using the five triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md), [docs/agents/triage-labels.md](docs/agents/triage-labels.md), and [docs/agents/domain.md](docs/agents/domain.md).
