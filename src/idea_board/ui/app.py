@@ -2,201 +2,37 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-from idea_board.config import URL_CHECK_DISCLOSURE, get_settings
-from idea_board.domain.models import (
-    BusinessType,
-    FinancialModelOutput,
-    InputProvenance,
-    validate_idea_brief,
+from idea_board.config import get_settings
+from idea_board.domain.models import BusinessType, validate_idea_brief
+from idea_board.graph import workflow
+from idea_board.ui.view_model import (
+    build_claims_dataframe,
+    build_comparative_demo_frames,
+    build_decision_view_model,
+    build_financial_inputs_dataframe,
+    build_rubric_chart_option,
+    build_rubric_dataframe,
+    build_scenarios_chart_option,
+    build_scenarios_dataframe,
+    build_telemetry_dataframe,
+    load_comparative_demo_summary,
+    load_sample_briefs,
 )
-from idea_board.graph.workflow import run_board_evaluation
 
+__all__ = [
+    "build_decision_view_model",
+    "load_comparative_demo_summary",
+    "main",
+]
 
-def build_decision_view_model(state: dict[str, Any]) -> dict[str, Any]:
-    """Build a pure view-model dict from SharedState for deterministic UI rendering."""
-    run_status = state.get("run_status", "RUNNING")
-    decision = state.get("final_decision")
-    fm: FinancialModelOutput | None = state.get("financial_model")
-    brief = state.get("brief")
-    review = state.get("critic_review")
-    degraded_tools = list(dict.fromkeys(state.get("degraded_tools") or []))
-    debate_not_completed = bool(state.get("debate_not_completed", False))
-    node_events = state.get("node_events") or []
-
-    completed_stages = [
-        ev.node_name for ev in node_events if getattr(ev, "status", None) != "FAILED"
-    ]
-    is_incomplete = run_status == "INCOMPLETE" or (
-        decision is not None and decision.status == "INCOMPLETE"
-    )
-
-    degraded_banner = (
-        f"Degraded Grounding: external search unavailable ({', '.join(degraded_tools)}). "
-        "Affected Claims were forced to ASSUMPTION (LOW)."
-        if degraded_tools
-        else None
-    )
-    debate_banner = (
-        "Debate Not Completed: Wave 4 Debate Round was skipped or timed out under budget limits. "
-        "Open Vetoes remain STANDING and Neutral Judge + CEO proceeded using reserved budget."
-        if debate_not_completed
-        else None
-    )
-
-    if is_incomplete:
-        failed_stage = state.get("failed_stage")
-        failure_reason = next(
-            (
-                ev.error_detail
-                for ev in reversed(node_events)
-                if getattr(ev, "status", None) == "FAILED"
-                and getattr(ev, "error_detail", None)
-                and (failed_stage is None or ev.node_name == failed_stage)
-            ),
-            None,
-        )
-        return {
-            "is_incomplete": True,
-            "failed_stage": failed_stage,
-            "failure_reason": failure_reason,
-            "completed_stages": completed_stages,
-            "score": None,
-            "final_verdict": None,
-            "degraded_banner": degraded_banner,
-            "debate_not_completed_banner": debate_banner,
-            "url_check_disclosure": URL_CHECK_DISCLOSURE,
-        }
-
-    financial_rows: list[dict[str, Any]] = []
-    scenario_rows: list[dict[str, Any]] = []
-    if fm is not None:
-        for inp in fm.inputs:
-            badge = (
-                "[DEFAULTED]"
-                if inp.provenance == InputProvenance.DEFAULTED_ASSUMPTION
-                else f"[{inp.provenance.value}]"
-            )
-            financial_rows.append(
-                {
-                    "name": inp.name,
-                    "value": inp.value,
-                    "provenance": inp.provenance.value,
-                    "badge": badge,
-                    "detail": inp.source_url or inp.rationale or "-",
-                }
-            )
-        for scenario_key, sc in (
-            ("Worst", fm.worst),
-            ("Base", fm.base),
-            ("Best", fm.best),
-        ):
-            scenario_rows.append(
-                {
-                    "scenario": scenario_key,
-                    "monthly_revenue_usd": sc.monthly_revenue_usd,
-                    "monthly_burn_usd": sc.monthly_burn_usd,
-                    "runway_months": sc.runway_months,
-                    "ltv_usd": sc.ltv_usd,
-                    "ltv_cac_ratio": sc.ltv_cac_ratio,
-                    "break_even_months": sc.break_even_months,
-                    "unit_economics_positive": sc.unit_economics_positive,
-                }
-            )
-
-    judge_scores = state.get("judge_scores")
-    rubric_rows: list[dict[str, Any]] = []
-    if judge_scores is not None:
-        for label, weight, dim_key in (
-            ("Market & Demand", "30%", "market_demand"),
-            ("Unit Economics", "25%", "unit_economics"),
-            ("Technical Feasibility", "20%", "technical_feasibility"),
-            ("Risk & Defensibility", "25%", "risk_defensibility"),
-        ):
-            dim = getattr(judge_scores, dim_key)
-            rubric_rows.append(
-                {
-                    "dimension": label,
-                    "weight": weight,
-                    "score": dim.score,
-                    "band": dim.band,
-                    "rationale": dim.rationale,
-                }
-            )
-
-    standing_vetoes = (
-        [v for v in review.vetoes if v.status == "STANDING"]
-        if review is not None
-        else []
-    )
-    veto_cap_badge = (
-        f"{decision.base_verdict} -> {decision.final_verdict} (Veto-Capped)"
-        if decision is not None and decision.veto_capped
-        else None
-    )
-
-    debate_trace: list[str] = []
-    for role_key, label in (
-        ("cto_report", "CTO"),
-        ("cmo_report", "CMO"),
-        ("cfo_report", "CFO"),
-    ):
-        rep = state.get(role_key)
-        if rep is not None and getattr(rep, "rebuttal_note", None):
-            debate_trace.append(f"{label} rebuttal: {rep.rebuttal_note}")
-    if review is not None:
-        for veto in review.vetoes:
-            note = f" ({veto.resolution_note})" if veto.resolution_note else ""
-            debate_trace.append(
-                f"Veto {veto.veto_id} [{veto.blocker.category.value}] -> {veto.status}{note}"
-            )
-
-    return {
-        "is_incomplete": False,
-        "failed_stage": None,
-        "completed_stages": completed_stages,
-        "score": decision.score if decision else None,
-        "base_verdict": decision.base_verdict if decision else None,
-        "final_verdict": decision.final_verdict if decision else None,
-        "veto_cap_badge": veto_cap_badge,
-        "veto_cap_reasons": decision.veto_cap_reasons if decision else [],
-        "standing_vetoes": standing_vetoes,
-        "defaulted_inputs_to_validate": (
-            decision.defaulted_inputs_to_validate if decision else []
-        ),
-        "show_defaulted_inputs_validation": bool(
-            decision and decision.defaulted_inputs_to_validate
-        ),
-        "executive_summary": decision.executive_summary if decision else "",
-        "unblock_or_kill_criteria": (
-            decision.unblock_or_kill_criteria if decision else []
-        ),
-        "assumption_ratio_pct": round(fm.assumption_ratio * 100) if fm else 0,
-        "financial_rows": financial_rows,
-        "scenario_rows": scenario_rows,
-        "rubric_rows": rubric_rows,
-        "required_funding_usd": fm.required_funding_usd if fm else 0.0,
-        "show_required_funding_callout": bool(
-            brief is not None and brief.rough_budget_usd == 0.0
-        ),
-        "degraded_banner": degraded_banner,
-        "debate_not_completed_banner": debate_banner,
-        "debate_trace": debate_trace,
-        "url_check_disclosure": (
-            decision.url_check_disclosure if decision else URL_CHECK_DISCLOSURE
-        ),
-    }
-
-
-def load_comparative_demo_summary(demo_dir: Path) -> dict[str, Any] | None:
-    """Load reveal_key.json for the optional read-only comparative demo summary tab."""
-    reveal_path = demo_dir / "reveal_key.json"
-    if not reveal_path.exists():
-        return None
-    return json.loads(reveal_path.read_text(encoding="utf-8"))
+_VERDICT_BADGE_META: dict[str, tuple[str, str]] = {
+    "GO": ("green", ":material/check_circle:"),
+    "PIVOT": ("orange", ":material/alt_route:"),
+    "KILL": ("red", ":material/cancel:"),
+}
 
 
 def main() -> None:
@@ -204,171 +40,733 @@ def main() -> None:
     import streamlit as st
 
     settings = get_settings()
-    st.set_page_config(page_title="Idea Evaluation Board", layout="wide")
-    st.title("Idea Evaluation Board")
-    st.caption(
-        "English-only Global MVP for pre-code Founders evaluating digital and SaaS concepts."
+    st.set_page_config(
+        page_title="Idea Evaluation Board",
+        page_icon=":material/gavel:",
+        layout="wide",
+        initial_sidebar_state="expanded",
     )
 
-    tab_eval, tab_demo = st.tabs(["Evaluate Idea Brief", "Comparative Demo Summary"])
+    @st.cache_data(max_entries=4)
+    def _cached_sample_briefs() -> list[dict[str, Any]]:
+        return load_sample_briefs()
 
-    with tab_eval:
-        degrade_toggle = st.checkbox(
-            "Simulate Search Failure (DEGRADE_SEARCH_TEST)",
-            value=settings.degrade_search_test,
+    @st.cache_data(ttl="1m", max_entries=4)
+    def _cached_comparative_demo(demo_dir_str: str) -> dict[str, Any] | None:
+        return load_comparative_demo_summary(Path(demo_dir_str))
+
+    def _init_session_state() -> None:
+        st.session_state.setdefault("brief_business_type", BusinessType.B2B_SAAS.value)
+        st.session_state.setdefault("brief_problem", "")
+        st.session_state.setdefault("brief_target_customer", "")
+        st.session_state.setdefault("brief_monetization_model", "")
+        st.session_state.setdefault("brief_budget_usd", 0.0)
+        st.session_state.setdefault("brief_timeline_months", 6)
+        st.session_state.setdefault("degrade_search_toggle", settings.degrade_search_test)
+        st.session_state.setdefault("last_eval_state", None)
+        st.session_state.setdefault("last_eval_events", [])
+        st.session_state.setdefault("last_validation_errors", {})
+
+    def _apply_sample_brief(samples: list[dict[str, Any]]) -> None:
+        idx = int(st.session_state.get("selected_sample_idx", 0) or 0)
+        if not samples or idx < 0 or idx >= len(samples):
+            return
+        sample = samples[idx]
+        st.session_state["brief_business_type"] = sample.get(
+            "business_type", BusinessType.B2B_SAAS.value
         )
-        with st.form("idea_brief_form"):
-            business_type = st.selectbox(
-                "Business Type",
-                options=[bt.value for bt in BusinessType],
-            )
-            problem = st.text_area(
-                "Problem (>= 20 characters)",
-                placeholder="Describe the concrete customer pain point...",
-            )
-            target_customer = st.text_area(
-                "Target Customer (>= 20 characters)",
-                placeholder="Describe the specific early-adopter segment...",
-            )
-            monetization_model = st.text_area(
-                "Monetization Model (>= 20 characters)",
-                placeholder="Describe how the concept charges and retains revenue...",
-            )
-            col1, col2 = st.columns(2)
-            with col1:
-                rough_budget_usd = st.number_input(
-                    "Rough Budget (USD, $0 allowed)",
-                    min_value=0.0,
-                    max_value=100_000_000.0,
-                    value=0.0,
-                    step=500.0,
-                )
-            with col2:
-                rough_timeline_months = st.number_input(
-                    "Rough Timeline (Months, integer 1-120)",
-                    min_value=1,
-                    max_value=120,
-                    value=6,
-                    step=1,
-                )
-            submitted = st.form_submit_button("Run Board Evaluation")
+        st.session_state["brief_problem"] = sample.get("problem", "")
+        st.session_state["brief_target_customer"] = sample.get("target_customer", "")
+        st.session_state["brief_monetization_model"] = sample.get(
+            "monetization_model", ""
+        )
+        st.session_state["brief_budget_usd"] = float(sample.get("rough_budget_usd", 0.0))
+        st.session_state["brief_timeline_months"] = int(
+            sample.get("rough_timeline_months", 6)
+        )
+        st.session_state["last_validation_errors"] = {}
 
-        if submitted:
-            brief, errors = validate_idea_brief(
-                {
-                    "business_type": business_type,
-                    "problem": problem,
-                    "target_customer": target_customer,
-                    "monetization_model": monetization_model,
-                    "rough_budget_usd": float(rough_budget_usd),
-                    "rough_timeline_months": int(rough_timeline_months),
-                }
-            )
-            if brief is None:
-                st.error("Please fix the following Idea Brief validation errors:")
-                for field_name, msg in errors.items():
-                    st.write(f"- **{field_name}**: {msg}")
-                return
+    def _reset_brief_form() -> None:
+        st.session_state["brief_business_type"] = BusinessType.B2B_SAAS.value
+        st.session_state["brief_problem"] = ""
+        st.session_state["brief_target_customer"] = ""
+        st.session_state["brief_monetization_model"] = ""
+        st.session_state["brief_budget_usd"] = 0.0
+        st.session_state["brief_timeline_months"] = 6
+        st.session_state["last_validation_errors"] = {}
 
-            progress_box = st.status("Running Board evaluation...", expanded=True)
-            final_state: dict[str, Any] = {}
-            for event in run_board_evaluation(brief, degrade_search=degrade_toggle):
-                detail_suffix = f" — `{event.error_detail}`" if event.error_detail else ""
-                progress_box.write(
-                    f"[{event.wave}] `{event.node_name}` -> **{event.status}** "
-                    f"({event.elapsed_seconds:.1f}s | LLM: {event.llm_calls_used} | "
-                    f"Search: {event.search_calls_used}){detail_suffix}"
-                )
-                final_state = event.state_snapshot
-            progress_box.update(label="Board evaluation finished", state="complete")
-
-            vm = build_decision_view_model(final_state)
-            if vm["degraded_banner"]:
-                st.warning(vm["degraded_banner"])
-            if vm["debate_not_completed_banner"]:
-                st.warning(vm["debate_not_completed_banner"])
-
-            if vm["is_incomplete"]:
-                st.error(
-                    f"Incomplete Run: halted at `{vm['failed_stage']}`. "
-                    "Score and Verdict are omitted."
-                )
-                if vm.get("failure_reason"):
-                    st.caption(f"Reason: {vm['failure_reason']}")
-                st.write("Completed stages:", ", ".join(vm["completed_stages"]) or "None")
-                return
-
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Score", f"{vm['score']:.1f}/100")
-            m2.metric("Verdict", vm["final_verdict"])
-            m3.metric("Assumption Ratio", f"{vm['assumption_ratio_pct']}%")
-            m4.metric("Required Funding (Base)", f"${vm['required_funding_usd']:,.2f}")
-
-            if vm["show_required_funding_callout"]:
-                st.info(
-                    f"Zero-budget Idea Brief: base-scenario required funding over the timeline "
-                    f"is **${vm['required_funding_usd']:,.2f}**."
-                )
-
-            if vm["veto_cap_badge"]:
-                st.warning(f"Veto-Capped Verdict: **{vm['veto_cap_badge']}**")
-
-            if vm["standing_vetoes"]:
-                st.subheader("Standing Critic Vetoes")
-                for reason in vm["veto_cap_reasons"]:
-                    st.write(f"- {reason}")
-
-            if vm["show_defaulted_inputs_validation"]:
-                st.info(
-                    "**Defaulted Inputs to Validate**: "
-                    + ", ".join(vm["defaulted_inputs_to_validate"])
-                )
-
-            if vm["rubric_rows"]:
-                st.subheader("Neutral Judge Rubric Breakdown")
-                st.table(vm["rubric_rows"])
-
-            if vm["debate_trace"]:
-                with st.expander("Debate Round Trace"):
-                    for item in vm["debate_trace"]:
-                        st.write(f"- {item}")
-
-            st.subheader("Executive Summary & Unblock / Kill Criteria")
-            st.write(vm["executive_summary"])
-            for crit in vm["unblock_or_kill_criteria"]:
-                st.write(f"- {crit}")
-
-            st.subheader("CFO Financial Inputs")
-            st.table(vm["financial_rows"])
-
-            if vm["scenario_rows"]:
-                st.subheader("CFO Sensitivity Scenarios (Worst / Base / Best)")
-                st.table(vm["scenario_rows"])
-
-            st.subheader("Claims & Provenance")
-            for role_key in ("cto_report", "cmo_report", "cfo_report"):
-                rep = final_state.get(role_key)
-                if rep is not None:
-                    with st.expander(f"{role_key.upper()} Claims ({len(rep.claims)})"):
-                        for claim in rep.claims:
-                            ref = claim.source_url or claim.formula_name or claim.rationale or "-"
-                            st.write(
-                                f"- **[{claim.evidence_type} | {claim.confidence}]** "
-                                f"{claim.statement} *(ref: {ref})*"
+    @st.fragment
+    def _render_claims_explorer(
+        role_summaries: list[dict[str, Any]],
+        claims_rows: list[dict[str, Any]],
+    ) -> None:
+        with st.container(border=True):
+            st.subheader("Claims & provenance", icon=":material/fact_check:")
+            if role_summaries:
+                with st.grid(len(role_summaries), gap="medium"):
+                    for item in role_summaries:
+                        with st.container(border=True, height="stretch"):
+                            st.markdown(
+                                f"{item['icon']} **{item['role_label']} — {item['title']}**"
                             )
+                            st.caption(f"{item['claim_count']} claims")
+                            if item["summary"]:
+                                st.markdown(item["summary"])
 
-            st.info(vm["url_check_disclosure"])
+            if not claims_rows:
+                st.caption("No specialist claims recorded for this run.")
+                return
 
-    with tab_demo:
-        summary = load_comparative_demo_summary(Path("artifacts/demo/latest"))
-        if summary is None:
-            st.info(
-                "No comparative demo artifacts found at `artifacts/demo/latest/reveal_key.json`. "
-                "Run `uv run python -m idea_board.demo.runner --mode blind-demo --out artifacts/demo/latest`."
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                selected_roles = st.pills(
+                    "Role",
+                    ["CTO", "CMO", "CFO"],
+                    selection_mode="multi",
+                    key="claims_role_filter",
+                )
+                selected_evidence = st.pills(
+                    "Evidence",
+                    ["SOURCED", "COMPUTED", "ASSUMPTION"],
+                    selection_mode="multi",
+                    key="claims_evidence_filter",
+                )
+                selected_confidence = st.pills(
+                    "Confidence",
+                    ["HIGH", "MEDIUM", "LOW"],
+                    selection_mode="multi",
+                    key="claims_confidence_filter",
+                )
+                search_term = st.text_input(
+                    "Filter claims",
+                    type="search",
+                    placeholder="Search claim text or reference...",
+                    key="claims_search",
+                )
+
+            claims_df = build_claims_dataframe(claims_rows)
+            if selected_roles:
+                claims_df = claims_df[claims_df["role"].isin(selected_roles)]
+            if selected_evidence:
+                claims_df = claims_df[claims_df["evidence_type"].isin(selected_evidence)]
+            if selected_confidence:
+                claims_df = claims_df[claims_df["confidence"].isin(selected_confidence)]
+            if search_term.strip():
+                needle = search_term.strip().lower()
+                mask = claims_df["statement"].str.lower().str.contains(
+                    needle, na=False, regex=False
+                ) | claims_df["reference"].str.lower().str.contains(
+                    needle, na=False, regex=False
+                )
+                claims_df = claims_df[mask]
+
+            display_df = claims_df.drop(columns=["evidence_type", "confidence"])
+            st.dataframe(
+                display_df,
+                hide_index=True,
+                key="claims_table",
+                column_config={
+                    "role": st.column_config.TextColumn("Role", width="small"),
+                    "evidence_tags": st.column_config.MultiselectColumn(
+                        "Evidence",
+                        options=["SOURCED", "COMPUTED", "ASSUMPTION"],
+                        color=["#16A34A", "#2563EB", "#D97706"],
+                    ),
+                    "confidence_tags": st.column_config.MultiselectColumn(
+                        "Confidence",
+                        options=["HIGH", "MEDIUM", "LOW"],
+                        color=["#16A34A", "#D97706", "#DC2626"],
+                    ),
+                    "statement": st.column_config.TextColumn("Claim", width="large"),
+                    "reference": st.column_config.TextColumn(
+                        "Reference / formula", width="medium"
+                    ),
+                    "downgraded": st.column_config.CheckboxColumn(
+                        "Downgraded", width="small"
+                    ),
+                },
+                alt="Specialist claims filtered by role, evidence provenance, confidence level, and reference",
             )
-        else:
-            st.caption(summary.get("framing", "Structured comparative demonstration."))
-            st.json(summary)
+
+    def _render_telemetry_section(vm: dict[str, Any]) -> None:
+        if not vm.get("telemetry_rows"):
+            return
+        telemetry_exp = st.expander(
+            "Execution telemetry",
+            icon=":material/timeline:",
+            on_change="rerun",
+        )
+        if telemetry_exp.open:
+            with telemetry_exp:
+                totals = vm["run_totals"]
+                st.caption(
+                    f"LLM calls: {totals['total_llm_calls']} · "
+                    f"Primary searches: {totals['total_search_calls']} · "
+                    f"Cumulative node latency: {totals['total_latency_seconds']:.1f}s · "
+                    f"Downgraded citations: {totals['hallucinated_citations_caught']}"
+                )
+                telemetry_df = build_telemetry_dataframe(vm["telemetry_rows"])
+                st.dataframe(
+                    telemetry_df,
+                    hide_index=True,
+                    key="telemetry_table",
+                    column_config={
+                        "wave": st.column_config.TextColumn("Wave"),
+                        "node_name": st.column_config.TextColumn("Stage"),
+                        "status": st.column_config.TextColumn("Status"),
+                        "latency_seconds": st.column_config.NumberColumn(
+                            "Latency (s)", format="%.2f"
+                        ),
+                        "llm_calls": st.column_config.NumberColumn("LLM", format="%d"),
+                        "search_calls": st.column_config.NumberColumn(
+                            "Search", format="%d"
+                        ),
+                        "hallucinated_citations_caught": st.column_config.NumberColumn(
+                            "Downgraded URLs", format="%d"
+                        ),
+                        "error_detail": st.column_config.TextColumn("Error detail"),
+                    },
+                    alt="Wave-by-wave execution telemetry with latency, LLM calls, and search calls",
+                )
+
+    def _render_evaluation_results(final_state: dict[str, Any]) -> None:
+        vm = build_decision_view_model(final_state)
+
+        if vm["degraded_banner"]:
+            st.warning(
+                vm["degraded_banner"],
+                title="Degraded grounding",
+                icon=":material/wifi_off:",
+            )
+        if vm["debate_not_completed_banner"]:
+            st.warning(
+                vm["debate_not_completed_banner"],
+                title="Debate round not completed",
+                icon=":material/schedule:",
+            )
+
+        if vm["is_incomplete"]:
+            st.error(
+                f"Halted at `{vm['failed_stage']}`. Score and Verdict are omitted.",
+                title="Incomplete run",
+                icon=":material/report:",
+            )
+            with st.container(border=True):
+                if vm.get("failure_reason"):
+                    st.markdown(f"**Failure reason:** {vm['failure_reason']}")
+                completed = ", ".join(vm["completed_stages"]) or "None"
+                st.caption(f"Completed stages: {completed}")
+            _render_telemetry_section(vm)
+            return
+
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.header("Board decision", icon=":material/verified:", anchor=False)
+            verdict = vm["final_verdict"] or "N/A"
+            badge_color, badge_icon = _VERDICT_BADGE_META.get(
+                verdict, ("gray", ":material/help:")
+            )
+            st.badge(verdict, icon=badge_icon, color=badge_color)
+            if vm["veto_cap_badge"]:
+                st.badge(
+                    "Veto-capped",
+                    icon=":material/gavel:",
+                    color="orange",
+                )
+            if vm.get("markdown_report"):
+                with st.container(
+                    horizontal=True, horizontal_alignment="right", width="content"
+                ):
+                    st.download_button(
+                        "Export report (.md)",
+                        data=vm["markdown_report"],
+                        file_name="board_evaluation_report.md",
+                        mime="text/markdown",
+                        icon=":material/download:",
+                        key="download_report_md",
+                    )
+
+        with st.grid(4, gap="medium"):
+            st.metric(
+                "Score",
+                f"{vm['score']:.1f}/100" if vm["score"] is not None else "N/A",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Verdict",
+                vm["final_verdict"] or "N/A",
+                delta=(
+                    f"Capped from {vm['base_verdict']}" if vm["veto_cap_badge"] else None
+                ),
+                delta_color="orange" if vm["veto_cap_badge"] else "off",
+                delta_arrow="off",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Assumption ratio",
+                f"{vm['assumption_ratio_pct']}%",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Required funding (base)",
+                f"${vm['required_funding_usd']:,.2f}",
+                border=True,
+                height="stretch",
+            )
+
+        if vm["show_required_funding_callout"]:
+            st.info(
+                f"Base-scenario required funding over the timeline is **${vm['required_funding_usd']:,.2f}**.",
+                title="Zero-budget concept",
+                icon=":material/account_balance_wallet:",
+            )
+
+        if vm["veto_cap_badge"]:
+            st.warning(
+                vm["veto_cap_badge"],
+                title="Veto-capped verdict",
+                icon=":material/gavel:",
+            )
+
+        if vm["standing_vetoes"]:
+            with st.container(border=True):
+                st.subheader("Standing critic vetoes", icon=":material/block:")
+                for reason in vm["veto_cap_reasons"]:
+                    st.markdown(f"- {reason}")
+
+        if vm["show_defaulted_inputs_validation"]:
+            st.info(
+                ", ".join(vm["defaulted_inputs_to_validate"]),
+                title="Defaulted inputs to validate",
+                icon=":material/fact_check:",
+            )
+
+        with st.container(border=True):
+            st.subheader("Executive summary", icon=":material/summarize:")
+            st.markdown(vm["executive_summary"] or "No summary provided.")
+            st.subheader("Unblock or kill criteria", icon=":material/checklist:")
+            if vm["unblock_or_kill_criteria"]:
+                for crit in vm["unblock_or_kill_criteria"]:
+                    st.markdown(f"- {crit}")
+            else:
+                st.caption("No unblock or kill criteria specified.")
+
+        if vm["rubric_rows"]:
+            with st.container(border=True):
+                st.subheader(
+                    "Neutral judge rubric breakdown",
+                    icon=":material/balance:",
+                )
+                col_chart, col_table = st.columns([1, 1.35])
+                with col_chart:
+                    rubric_option, rubric_alt = build_rubric_chart_option(
+                        vm["rubric_rows"]
+                    )
+                    st.echarts_chart(
+                        rubric_option,
+                        height=260,
+                        key="rubric_echarts",
+                        alt=rubric_alt,
+                    )
+                with col_table:
+                    rubric_df = build_rubric_dataframe(vm["rubric_rows"])
+                    st.dataframe(
+                        rubric_df,
+                        hide_index=True,
+                        height=260,
+                        key="rubric_table",
+                        column_config={
+                            "dimension": st.column_config.TextColumn("Dimension"),
+                            "weight": st.column_config.TextColumn(
+                                "Weight", width="small"
+                            ),
+                            "score": st.column_config.ProgressColumn(
+                                "Score",
+                                min_value=0,
+                                max_value=100,
+                                format="%d / 100",
+                            ),
+                            "band": st.column_config.TextColumn("Band"),
+                            "rationale": st.column_config.TextColumn(
+                                "Rationale", width="large"
+                            ),
+                        },
+                        alt="Neutral Judge four-dimension rubric scores, weights, bands, and rationales",
+                    )
+
+        if vm["financial_rows"] or vm["scenario_rows"]:
+            with st.container(border=True):
+                if vm["financial_rows"]:
+                    st.subheader("CFO financial inputs", icon=":material/payments:")
+                    inputs_df = build_financial_inputs_dataframe(vm["financial_rows"])
+                    st.dataframe(
+                        inputs_df,
+                        hide_index=True,
+                        key="financial_inputs_table",
+                        column_config={
+                            "input_label": st.column_config.TextColumn("Input"),
+                            "display_value": st.column_config.TextColumn(
+                                "Value", width="small"
+                            ),
+                            "badge_tags": st.column_config.MultiselectColumn(
+                                "Provenance",
+                                options=["[SOURCED]", "[ASSUMPTION]", "[DEFAULTED]"],
+                                color=["#16A34A", "#D97706", "#DC2626"],
+                            ),
+                            "detail": st.column_config.TextColumn(
+                                "Source or rationale", width="large"
+                            ),
+                        },
+                        alt="CFO model financial inputs with formatted values, provenance badges, and source details",
+                    )
+
+                if vm["scenario_rows"]:
+                    st.subheader(
+                        "CFO sensitivity scenarios",
+                        icon=":material/monitoring:",
+                    )
+                    scenarios_option, scenarios_alt = build_scenarios_chart_option(
+                        vm["scenario_rows"]
+                    )
+                    st.echarts_chart(
+                        scenarios_option,
+                        height=260,
+                        key="scenarios_echarts",
+                        alt=scenarios_alt,
+                    )
+                    scenarios_df = build_scenarios_dataframe(vm["scenario_rows"])
+                    st.dataframe(
+                        scenarios_df,
+                        hide_index=True,
+                        key="scenarios_table",
+                        column_config={
+                            "scenario": st.column_config.TextColumn(
+                                "Scenario", width="small"
+                            ),
+                            "monthly_revenue_usd": st.column_config.NumberColumn(
+                                "Monthly revenue", format="dollar"
+                            ),
+                            "monthly_burn_usd": st.column_config.NumberColumn(
+                                "Monthly burn", format="dollar"
+                            ),
+                            "runway_months": st.column_config.NumberColumn(
+                                "Runway (months)", format="%.1f"
+                            ),
+                            "ltv_usd": st.column_config.NumberColumn(
+                                "LTV", format="dollar"
+                            ),
+                            "ltv_cac_ratio": st.column_config.NumberColumn(
+                                "LTV:CAC", format="%.2fx"
+                            ),
+                            "break_even_months": st.column_config.NumberColumn(
+                                "Break-even (months)", format="%.1f"
+                            ),
+                            "unit_economics_positive": st.column_config.CheckboxColumn(
+                                "Unit economics positive"
+                            ),
+                        },
+                        alt="Deterministic CFO sensitivity scenarios comparing Worst, Base, and Best unit economics",
+                    )
+
+        if vm["debate_trace"]:
+            with st.expander("Debate round trace", icon=":material/forum:"):
+                for item in vm["debate_trace"]:
+                    st.markdown(f"- {item}")
+
+        _render_claims_explorer(vm["role_summaries"], vm["claims_rows"])
+        _render_telemetry_section(vm)
+
+        st.info(
+            vm["url_check_disclosure"],
+            title="Citation check disclosure",
+            icon=":material/policy:",
+        )
+
+    _init_session_state()
+    samples = _cached_sample_briefs()
+
+    with st.sidebar:
+        st.subheader("Board settings", icon=":material/tune:")
+        st.toggle(
+            "Simulate search failure",
+            key="degrade_search_toggle",
+            help="Enables DEGRADE_SEARCH_TEST so external search degrades cleanly and affected claims become ASSUMPTION (LOW).",
+        )
+
+        if samples:
+            st.subheader("Sample briefs", icon=":material/description:")
+            st.caption("Prefill the intake form with an unseen fixture brief.")
+            st.selectbox(
+                "Sample brief",
+                options=range(len(samples)),
+                format_func=lambda idx: f"{samples[idx]['id']} — {samples[idx]['title']}",
+                key="selected_sample_idx",
+                label_visibility="collapsed",
+            )
+            with st.container(horizontal=True):
+                st.button(
+                    "Load sample",
+                    icon=":material/input:",
+                    key="load_sample_btn",
+                    on_click=_apply_sample_brief,
+                    args=(samples,),
+                )
+                st.button(
+                    "Clear",
+                    icon=":material/restart_alt:",
+                    key="clear_form_btn",
+                    on_click=_reset_brief_form,
+                )
+
+        st.caption(
+            "English-only global MVP · Hard caps: <= 14 LLM calls, <= 4 primary searches, 180s timeout."
+        )
+
+    st.title("Idea Evaluation Board", icon=":material/gavel:", anchor=False)
+    st.caption(
+        "Pre-code evaluation across CTO, CMO, CFO, Critic, Neutral Judge, and CEO waves."
+    )
+
+    tab_eval, tab_demo = st.tabs(
+        [
+            ":material/assignment: Evaluate idea brief",
+            ":material/compare: Comparative demo summary",
+        ],
+        key="main_tabs",
+        on_change="rerun",
+    )
+
+    if tab_eval.open:
+        with tab_eval:
+            with st.form("idea_brief_form", border=True):
+                st.subheader("Idea brief", icon=":material/edit_note:")
+                business_type = st.segmented_control(
+                    "Business type",
+                    options=[bt.value for bt in BusinessType],
+                    required=True,
+                    key="brief_business_type",
+                    wrap=True,
+                )
+                problem = st.text_area(
+                    "Problem",
+                    key="brief_problem",
+                    placeholder="Describe the concrete customer pain point...",
+                    help="At least 20 non-whitespace characters.",
+                    height=92,
+                    max_chars=2000,
+                )
+                target_customer = st.text_area(
+                    "Target customer",
+                    key="brief_target_customer",
+                    placeholder="Describe the specific early-adopter segment...",
+                    help="At least 20 non-whitespace characters.",
+                    height=92,
+                    max_chars=2000,
+                )
+                monetization_model = st.text_area(
+                    "Monetization model",
+                    key="brief_monetization_model",
+                    placeholder="Describe how the concept charges and retains revenue...",
+                    help="At least 20 non-whitespace characters.",
+                    height=92,
+                    max_chars=2000,
+                )
+                col1, col2 = st.columns(2)
+                with col1:
+                    rough_budget_usd = st.number_input(
+                        "Rough budget (USD)",
+                        min_value=0.0,
+                        max_value=100_000_000.0,
+                        step=500.0,
+                        key="brief_budget_usd",
+                        help="Non-negative USD amount ($0 allowed).",
+                    )
+                with col2:
+                    rough_timeline_months = st.number_input(
+                        "Rough timeline (months)",
+                        min_value=1,
+                        max_value=120,
+                        step=1,
+                        key="brief_timeline_months",
+                        help="Integer between 1 and 120 months.",
+                    )
+                submitted = st.form_submit_button(
+                    "Run board evaluation",
+                    type="primary",
+                    icon=":material/play_arrow:",
+                    key="run_evaluation_submit",
+                )
+
+            if submitted:
+                brief, errors = validate_idea_brief(
+                    {
+                        "business_type": business_type,
+                        "problem": problem,
+                        "target_customer": target_customer,
+                        "monetization_model": monetization_model,
+                        "rough_budget_usd": float(rough_budget_usd),
+                        "rough_timeline_months": int(rough_timeline_months),
+                    }
+                )
+                if brief is None:
+                    st.session_state["last_validation_errors"] = errors
+                else:
+                    st.session_state["last_validation_errors"] = {}
+                    final_state: dict[str, Any] = {}
+                    event_lines: list[str] = []
+                    with st.status(
+                        "Running board evaluation...", expanded=True
+                    ) as progress_box:
+                        for event in workflow.run_board_evaluation(
+                            brief,
+                            degrade_search=bool(st.session_state["degrade_search_toggle"]),
+                        ):
+                            detail_suffix = (
+                                f" — `{event.error_detail}`"
+                                if event.error_detail
+                                else ""
+                            )
+                            line = (
+                                f"[{event.wave}] `{event.node_name}` -> **{event.status}** "
+                                f"({event.elapsed_seconds:.1f}s | LLM: {event.llm_calls_used} | "
+                                f"Search: {event.search_calls_used}){detail_suffix}"
+                            )
+                            event_lines.append(line)
+                            st.markdown(line)
+                            final_state = event.state_snapshot
+                        final_status = (
+                            "error"
+                            if final_state.get("run_status") == "INCOMPLETE"
+                            else "complete"
+                        )
+                        progress_box.update(
+                            label="Board evaluation finished",
+                            state=final_status,
+                            expanded=False,
+                        )
+                    st.session_state["last_eval_state"] = final_state
+                    st.session_state["last_eval_events"] = event_lines
+
+            if st.session_state["last_validation_errors"]:
+                err_lines = [
+                    f"- **{field_name}**: {msg}"
+                    for field_name, msg in st.session_state[
+                        "last_validation_errors"
+                    ].items()
+                ]
+                st.error(
+                    "\n".join(err_lines),
+                    title="Fix idea brief validation errors",
+                    icon=":material/error:",
+                )
+
+            if st.session_state["last_eval_state"] is not None:
+                _render_evaluation_results(st.session_state["last_eval_state"])
+
+    if tab_demo.open:
+        with tab_demo:
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.subheader("Comparative demo summary", icon=":material/compare:")
+                with st.container(
+                    horizontal=True, horizontal_alignment="right", width="content"
+                ):
+                    if st.button(
+                        "Refresh artifacts",
+                        icon=":material/refresh:",
+                        type="tertiary",
+                        key="refresh_demo_btn",
+                    ):
+                        _cached_comparative_demo.clear()
+
+            summary = _cached_comparative_demo("artifacts/demo/latest")
+            if summary is None:
+                st.info(
+                    "No comparative demo artifacts found at `artifacts/demo/latest/reveal_key.json`. "
+                    "Generate them with the CLI runner below.",
+                    title="No comparative demo artifacts yet",
+                    icon=":material/info:",
+                )
+                st.code(
+                    "uv run python -m idea_board.demo.runner --mode blind-demo --out artifacts/demo/latest",
+                    language="bash",
+                )
+            else:
+                st.caption(
+                    summary.get("framing", "Structured comparative demonstration.")
+                )
+                totals, demo_df, demo_chart_option, demo_chart_alt = (
+                    build_comparative_demo_frames(summary)
+                )
+                with st.grid(4, gap="medium"):
+                    st.metric(
+                        "Ideas evaluated",
+                        str(totals["ideas_count"]),
+                        border=True,
+                        height="stretch",
+                    )
+                    st.metric(
+                        "Board downgraded URLs",
+                        str(totals["board_downgraded_urls"]),
+                        border=True,
+                        height="stretch",
+                    )
+                    st.metric(
+                        "Baseline downgraded URLs",
+                        str(totals["baseline_downgraded_urls"]),
+                        border=True,
+                        height="stretch",
+                    )
+                    st.metric(
+                        "Arithmetic errors (Board / Baseline)",
+                        f"{totals['board_arith_errors']} / {totals['baseline_arith_errors']}",
+                        border=True,
+                        height="stretch",
+                    )
+
+                if demo_chart_option is not None:
+                    with st.container(border=True):
+                        st.echarts_chart(
+                            demo_chart_option,
+                            height=260,
+                            key="demo_comparison_chart",
+                            alt=demo_chart_alt,
+                        )
+
+                st.dataframe(
+                    demo_df,
+                    hide_index=True,
+                    key="demo_assignments_table",
+                    column_config={
+                        "idea_id": st.column_config.TextColumn("Idea ID", width="small"),
+                        "title": st.column_config.TextColumn("Title", width="large"),
+                        "failure_mode": st.column_config.TextColumn("Failure mode"),
+                        "system_a": st.column_config.TextColumn("System A", width="small"),
+                        "system_b": st.column_config.TextColumn("System B", width="small"),
+                        "board_downgraded_urls": st.column_config.NumberColumn(
+                            "Board downgraded URLs", format="%d"
+                        ),
+                        "baseline_downgraded_urls": st.column_config.NumberColumn(
+                            "Baseline downgraded URLs", format="%d"
+                        ),
+                        "board_arith_errors": st.column_config.NumberColumn(
+                            "Board arithmetic errors", format="%d"
+                        ),
+                        "baseline_arith_errors": st.column_config.NumberColumn(
+                            "Baseline arithmetic errors", format="%d"
+                        ),
+                    },
+                    alt="Comparative demo assignments and automated Board versus Baseline error counts",
+                )
+
+                raw_exp = st.expander(
+                    "Raw reveal_key.json",
+                    icon=":material/data_object:",
+                    on_change="rerun",
+                )
+                if raw_exp.open:
+                    with raw_exp:
+                        st.json(summary)
 
 
 if __name__ == "__main__":
