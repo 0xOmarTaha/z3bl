@@ -174,6 +174,24 @@ class FinancialInput(BaseModel):
     source_url: str | None = None
     rationale: str | None = None
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _normalize_name(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("provenance", mode="before")
+    @classmethod
+    def _normalize_provenance(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            key = value.strip().upper().replace(" ", "_").replace("-", "_")
+            if key in InputProvenance.__members__:
+                return InputProvenance[key]
+            if "DEFAULTED" in key:
+                return InputProvenance.DEFAULTED_ASSUMPTION
+            if key in {"COMPUTED", "PROXY", "ESTIMATED", "INFERRED"}:
+                return InputProvenance.ASSUMPTION
+        return value
+
 
 class ScenarioMetrics(BaseModel):
     """Closed-form Year-1 / 12-month financial scenario metrics."""
