@@ -85,7 +85,31 @@ def _default_llm_probe(provider: str, settings: Settings) -> ProviderCheckResult
 
         return ProviderCheckResult(provider=provider, ok=False, detail="Unknown provider")
     except Exception as exc:
-        return ProviderCheckResult(provider=provider, ok=False, detail=str(exc))
+        detail = str(exc)
+        fallback_provider = (
+            "nim_fallback"
+            if provider == "nvidia_nim"
+            else "gemini_fallback"
+            if provider == "gemini"
+            else None
+        )
+        if fallback_provider is not None:
+            fb_model = client._resolve_model_id(fallback_provider)
+            try:
+                fb_raw = client._default_provider_caller(
+                    fallback_provider,
+                    messages,
+                    temperature=0.0,
+                    chat_template_kwargs=FAST_EXTRACT_KWARGS
+                    if fallback_provider == "nim_fallback"
+                    else None,
+                    timeout_seconds=10.0,
+                )
+                if fb_raw:
+                    detail = f"{detail}; fallback {fb_model} OK"
+            except Exception as fb_exc:
+                detail = f"{detail}; fallback {fb_model} failed: {fb_exc}"
+        return ProviderCheckResult(provider=provider, ok=False, detail=detail)
 
 
 def _default_search_probe(provider: str, settings: Settings) -> ProviderCheckResult:

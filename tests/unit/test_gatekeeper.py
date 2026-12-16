@@ -172,3 +172,32 @@ def test_domain_models_normalize_llm_enum_and_literal_casing() -> None:
 
     dim = DimensionScore(score=40, band="Weak", rationale="Weak economics")  # type: ignore[arg-type]
     assert dim.band == "Weak (26-50)"
+
+
+def test_financial_input_and_cfo_extraction_normalize_and_filter_nulls() -> None:
+    from idea_board.graph.nodes import _CFOInputExtraction
+
+    extracted = _CFOInputExtraction.model_validate(
+        {
+            "inputs": [
+                {"name": " price_monthly_usd ", "value": 49.0, "provenance": "Sourced", "source_url": "https://a.com"},
+                {"name": "cac_usd", "value": 120.0, "provenance": "Assumption", "rationale": "proxy"},
+                {"name": "monthly_churn_rate", "value": 0.04, "provenance": "estimated", "rationale": "bench"},
+                {"name": "monthly_infra_usd", "value": 50.0, "provenance": "Defaulted"},
+                {"name": "build_cost_usd", "value": None, "provenance": "ASSUMPTION"},
+                {"name": "unknown_metric", "value": 999.0, "provenance": "ASSUMPTION"},
+            ]
+        }
+    )
+    assert [i.name for i in extracted.inputs] == [
+        "price_monthly_usd",
+        "cac_usd",
+        "monthly_churn_rate",
+        "monthly_infra_usd",
+    ]
+    assert [i.provenance for i in extracted.inputs] == [
+        InputProvenance.SOURCED,
+        InputProvenance.ASSUMPTION,
+        InputProvenance.ASSUMPTION,
+        InputProvenance.DEFAULTED_ASSUMPTION,
+    ]

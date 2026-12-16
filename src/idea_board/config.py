@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict
 # Endpoints & model identifiers (Constitution Principle V & ADR-0004)
 NIM_BASE_URL = "https://integrate.api.nvidia.com/v1"
 PRIMARY_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b"
+NIM_FALLBACK_MODEL_ID = "qwen/qwen4-35b-a3b"
 SECONDARY_MODEL_ID = "gemini-3.8-flash"
+GEMINI_FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 EMERGENCY_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b:free"
 SERPER_API_URL = "https://google.serper.dev/search"
@@ -60,6 +62,11 @@ class Settings(BaseModel):
     tavily_api_key: str = ""
     serper_api_key: str = ""
     degrade_search_test: bool = False
+    nim_model: str = ""
+    nim_fallback_model: str = ""
+    gemini_model: str = ""
+    gemini_fallback_model: str = ""
+    openrouter_model: str = ""
 
 
 @lru_cache(maxsize=1)
@@ -74,4 +81,9 @@ def get_settings() -> Settings:
         serper_api_key=os.getenv("SERPER_API_KEY", "").strip(),
         degrade_search_test=os.getenv("DEGRADE_SEARCH_TEST", "false").strip().lower()
         in {"1", "true", "yes", "on"},
+        nim_model=os.getenv("NIM_MODEL", "").strip(),
+        nim_fallback_model=os.getenv("NIM_FALLBACK_MODEL", "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "").strip(),
+        gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "").strip(),
+        openrouter_model=os.getenv("OPENROUTER_MODEL", "").strip(),
     )

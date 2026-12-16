@@ -6,7 +6,7 @@ import inspect
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from idea_board.config import (
     CRITIC_REASONING_KWARGS,
@@ -52,6 +52,22 @@ class _QueryPlan(BaseModel):
 
 class _CFOInputExtraction(BaseModel):
     inputs: list[FinancialInput] = Field(default_factory=list)
+
+    @field_validator("inputs", mode="before")
+    @classmethod
+    def _filter_null_or_unknown_inputs(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        filtered: list[Any] = []
+        for item in value:
+            if isinstance(item, dict):
+                if item.get("value") is None:
+                    continue
+                raw_name = item.get("name")
+                if isinstance(raw_name, str) and raw_name.strip().lower() not in CFO_INPUT_KEYS:
+                    continue
+            filtered.append(item)
+        return filtered
 
 
 class _CEOSynthesis(BaseModel):
@@ -222,19 +238,24 @@ class BoardNodes:
                 start_on_fallback=False,
             )
             return res, already_retried
-        except NodeTimeoutError:
+        except NodeTimeoutError as primary_exc:
             if not already_retried and self.budget.can_spend_unreserved(calls=1):
                 retry_start = self.budget.start_node()
-                res = self._call_structured(
-                    schema,
-                    messages=messages,
-                    temperature=temperature,
-                    chat_template_kwargs=chat_template_kwargs,
-                    reserved=False,
-                    node_name=node_name,
-                    node_start=retry_start,
-                    start_on_fallback=True,
-                )
+                try:
+                    res = self._call_structured(
+                        schema,
+                        messages=messages,
+                        temperature=temperature,
+                        chat_template_kwargs=chat_template_kwargs,
+                        reserved=False,
+                        node_name=node_name,
+                        node_start=retry_start,
+                        start_on_fallback=True,
+                    )
+                except NodeTimeoutError as retry_exc:
+                    raise NodeTimeoutError(
+                        f"{primary_exc} || Retry fallback failed: {retry_exc}"
+                    ) from retry_exc
                 return res, True
             raise
 

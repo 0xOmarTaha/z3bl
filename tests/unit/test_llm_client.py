@@ -299,11 +299,11 @@ def test_default_provider_caller_disables_hidden_retries_and_skips_gemini3_tempe
     assert len(recorded_openai) == 2
     assert recorded_openai[0]["max_retries"] == 0
     assert recorded_openai[0]["timeout"] == 15.0
-    assert recorded_openai[0]["max_tokens"] == 900
+    assert recorded_openai[0]["max_tokens"] == 1536
     assert recorded_openai[0]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
     assert recorded_openai[1]["max_retries"] == 0
     assert recorded_openai[1]["timeout"] == 12.0
-    assert recorded_openai[1]["max_tokens"] == 900
+    assert recorded_openai[1]["max_tokens"] == 1536
     assert recorded_openai[1]["extra_body"] == {"reasoning": {"enabled": False}}
 
     assert len(recorded_gemini) == 1
@@ -350,8 +350,8 @@ def test_call_with_fallback_caps_nim_skips_short_gemini_and_raises_node_timeout(
     ) -> str:
         seen_calls.append((provider, timeout_seconds))
         if provider == "nim":
-            # Simulate NIM spending 31s out of 40s node budget -> 9s remaining (<10s Gemini minimum!)
-            clock_state["now"] += 31.0
+            # Simulate NIM spending 36s out of 40s node budget -> 4s remaining (<5s fallback minimum)
+            clock_state["now"] += 36.0
             raise TimeoutError("Request timed out.")
         raise TimeoutError("Request timed out.")
 
@@ -370,8 +370,8 @@ def test_call_with_fallback_caps_nim_skips_short_gemini_and_raises_node_timeout(
             start_on_fallback=False,
         )
 
-    # NIM receives 30.0s; Gemini and OpenRouter skipped on primary when remaining (9.0s) < 10.0s
-    assert seen_calls == [("nim", 30.0)]
+    # NIM receives 26.0s; Gemini and OpenRouter skipped on primary when remaining (4.0s) < 5.0s
+    assert seen_calls == [("nim", 26.0)]
 
 
 def test_invoke_structured_merges_schema_into_leading_system_message() -> None:
@@ -463,5 +463,316 @@ def test_invoke_structured_repair_retry_uses_fresh_node_timer() -> None:
         node_name="critic_node",
     )
     assert res == SampleSchema(answer="repaired", count=2)
-    # Repair call got a fresh 40s window (30s NIM cap) instead of 8s remaining!
-    assert seen_timeouts == [30.0, 30.0]
+    # Repair call got a fresh 40s window (26s analytical NIM cap) instead of 8s remaining
+    assert seen_timeouts == [26.0, 26.0]
+
+
+def test_gemini3_content_blocks_parsed_cleanly_by_default_provider_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    import types
+    from idea_board.config import Settings
+
+    class FakeBlockResponse:
+        def __init__(self) -> None:
+            self.content = [
+                {"type": "thinking", "thinking": "internal thoughts"},
+                {
+                    "type": "text",
+                    "text": '{"answer": "from-blocks", "count": 9}',
+                    "extras": {"signature": "sig123"},
+                },
+            ]
+
+    class FakeChatGoogleGenerativeAI:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def invoke(self, messages: object) -> FakeBlockResponse:
+            return FakeBlockResponse()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_google_genai",
+        types.SimpleNamespace(ChatGoogleGenerativeAI=FakeChatGoogleGenerativeAI),
+    )
+
+    settings = Settings(gemini_api_key="gem-key")
+    client = BoardLLMClient(settings=settings)
+    raw = client._default_provider_caller(
+        "gemini",
+        [{"role": "user", "content": "hi"}],
+        temperature=0.0,
+        chat_template_kwargs=None,
+        timeout_seconds=15.0,
+    )
+    assert raw == '{"answer": "from-blocks", "count": 9}'
+
+    guard = RunBudgetGuard()
+    client2 = BoardLLMClient(
+        settings=settings,
+        provider_caller=lambda *a, **kw: raw,
+    )
+    res = client2.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+    )
+    assert res == SampleSchema(answer="from-blocks", count=9)
+
+
+def test_unwrap_schema_envelope_extracts_properties_dict() -> None:
+    from idea_board.llm.client import _unwrap_schema_envelope
+
+    guard = RunBudgetGuard()
+    envelope = '{"properties": {"answer": "unwrapped", "count": 5}, "title": "SampleSchema"}'
+    client = BoardLLMClient(provider_caller=lambda *a, **kw: envelope)
+    res = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+    )
+    assert res == SampleSchema(answer="unwrapped", count=5)
+
+    schema_echo = {"properties": {"answer": {"type": "string", "title": "Answer"}}}
+    assert _unwrap_schema_envelope(schema_echo, SampleSchema) == schema_echo
+
+
+def test_full_five_slot_fallback_chain_and_start_on_fallback() -> None:
+    guard = RunBudgetGuard()
+    tried: list[str] = []
+
+    def caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+    ) -> str:
+        tried.append(provider)
+        if provider != "openrouter":
+            raise RuntimeError(f"{provider} down")
+        return '{"answer": "or", "count": 1}'
+
+    client = BoardLLMClient(provider_caller=caller, use_model_fallbacks=True)
+    res = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+    )
+    assert res.answer == "or"
+    assert tried == ["nim", "nim_fallback", "gemini", "gemini_fallback", "openrouter"]
+
+    tried.clear()
+    client_fb = BoardLLMClient(
+        provider_caller=lambda p, *a, **kw: (tried.append(p) or '{"answer": "fb", "count": 2}'),
+        use_model_fallbacks=True,
+    )
+    res2 = client_fb.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+        start_on_fallback=True,
+    )
+    assert res2.answer == "fb"
+    assert tried == ["nim_fallback"]
+
+
+def test_fast_extract_stage_uses_15s_nim_cap_and_allows_fallback() -> None:
+    clock_state = {"now": 0.0}
+    seen_calls: list[tuple[str, float]] = []
+
+    def caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+        timeout_seconds: float = 35.0,
+    ) -> str:
+        seen_calls.append((provider, timeout_seconds))
+        if provider == "nim":
+            clock_state["now"] += 15.0
+            raise TimeoutError("NIM timed out")
+        return '{"answer": "fast-fb", "count": 3}'
+
+    guard = RunBudgetGuard(clock=lambda: clock_state["now"])
+    client = BoardLLMClient(provider_caller=caller, use_model_fallbacks=True)
+    res = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+        node_name="cmo_query_node",
+    )
+    assert res == SampleSchema(answer="fast-fb", count=3)
+    assert seen_calls == [("nim", 15.0), ("nim_fallback", 15.0)]
+
+
+def test_provider_cooldown_demotes_timed_out_or_503_provider_and_recovers() -> None:
+    clock_state = {"now": 0.0}
+    calls_per_run: list[list[str]] = []
+
+    def caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+        timeout_seconds: float = 35.0,
+    ) -> str:
+        calls_per_run[-1].append(provider)
+        if provider == "nim" and clock_state["now"] < 50.0:
+            raise TimeoutError("NIM stalled")
+        if provider == "gemini" and clock_state["now"] < 50.0:
+            raise RuntimeError("503 UNAVAILABLE: high demand")
+        return f'{{"answer": "{provider}", "count": 1}}'
+
+    guard = RunBudgetGuard(clock=lambda: clock_state["now"])
+    client = BoardLLMClient(
+        provider_caller=caller,
+        use_model_fallbacks=False,
+        provider_cooldown_seconds=50.0,
+    )
+
+    calls_per_run.append([])
+    res1 = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+    )
+    assert res1.answer == "openrouter"
+    assert calls_per_run[0] == ["nim", "gemini", "openrouter"]
+
+    # Subsequent call while nim and gemini are cooling down should try openrouter first
+    clock_state["now"] = 10.0
+    calls_per_run.append([])
+    res2 = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+    )
+    assert res2.answer == "openrouter"
+    assert calls_per_run[1] == ["openrouter"]
+
+    # After cooldown expires (>50s), nim is tried first again
+    clock_state["now"] = 60.0
+    calls_per_run.append([])
+    res3 = client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+    )
+    assert res3.answer == "nim"
+    assert calls_per_run[2] == ["nim"]
+
+
+def test_env_model_overrides_used_in_default_provider_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    import types
+    from idea_board.config import Settings
+
+    recorded_openai: list[dict[str, object]] = []
+    recorded_gemini: list[dict[str, object]] = []
+
+    class FakeResp:
+        content = "ok"
+
+    class FakeChatOpenAI:
+        def __init__(self, **kwargs: object) -> None:
+            recorded_openai.append(kwargs)
+
+        def invoke(self, messages: object) -> FakeResp:
+            return FakeResp()
+
+    class FakeChatGoogleGenerativeAI:
+        def __init__(self, **kwargs: object) -> None:
+            recorded_gemini.append(kwargs)
+
+        def invoke(self, messages: object) -> FakeResp:
+            return FakeResp()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_openai",
+        types.SimpleNamespace(ChatOpenAI=FakeChatOpenAI),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "langchain_google_genai",
+        types.SimpleNamespace(ChatGoogleGenerativeAI=FakeChatGoogleGenerativeAI),
+    )
+
+    settings = Settings(
+        nvidia_api_key="nim-k",
+        gemini_api_key="gem-k",
+        openrouter_api_key="or-k",
+        nim_model="custom/nim-primary",
+        nim_fallback_model="custom/nim-fb",
+        gemini_model="gemini-3.5-flash-custom",
+        gemini_fallback_model="gemini-2.5-flash-custom",
+        openrouter_model="custom/or-model",
+    )
+    client = BoardLLMClient(settings=settings)
+    msgs = [{"role": "user", "content": "ping"}]
+    for prov in ("nim", "nim_fallback", "openrouter"):
+        client._default_provider_caller(
+            prov, msgs, temperature=0.1, chat_template_kwargs=None, timeout_seconds=10.0
+        )
+    for prov in ("gemini", "gemini_fallback"):
+        client._default_provider_caller(
+            prov, msgs, temperature=0.1, chat_template_kwargs=None, timeout_seconds=10.0
+        )
+
+    assert [c["model"] for c in recorded_openai] == [
+        "custom/nim-primary",
+        "custom/nim-fb",
+        "custom/or-model",
+    ]
+    assert [c["model"] for c in recorded_gemini] == [
+        "gemini-3.5-flash-custom",
+        "gemini-2.5-flash-custom",
+    ]
+    assert recorded_gemini[0]["reasoning_effort"] == "low"
+    assert "temperature" not in recorded_gemini[0]
+    assert recorded_gemini[1]["temperature"] == 0.1
+
+
+def test_nim_fallback_uses_tiered_timeout_caps() -> None:
+    seen_calls: list[tuple[str, float]] = []
+
+    def caller(
+        provider: str,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float,
+        chat_template_kwargs: dict[str, object] | None,
+        timeout_seconds: float = 35.0,
+    ) -> str:
+        seen_calls.append((provider, timeout_seconds))
+        if provider == "nim":
+            raise RuntimeError("nim down")
+        return '{"answer": "fb", "count": 1}'
+
+    guard = RunBudgetGuard()
+    client = BoardLLMClient(provider_caller=caller, use_model_fallbacks=True)
+    client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+        node_name="cmo_query_node",
+    )
+    client.invoke_structured(
+        SampleSchema,
+        messages=[{"role": "user", "content": "hi"}],
+        budget=guard,
+        node_name="cmo_node",
+    )
+    assert seen_calls == [
+        ("nim", 15.0),
+        ("nim_fallback", 15.0),
+        ("nim", 26.0),
+        ("nim_fallback", 24.0),
+    ]

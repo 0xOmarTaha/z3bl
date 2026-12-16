@@ -973,3 +973,24 @@ def test_us2_critic_reeval_promotes_open_and_omitted_vetoes_to_standing() -> Non
     assert final_state["final_decision"].final_verdict == "PIVOT"
     assert final_state["final_decision"].veto_capped is True
 
+
+def test_invoke_core_step_preserves_primary_and_retry_timeout_errors() -> None:
+    def cmo_query_always_times_out(schema: Any, budget: Any) -> Any:
+        raise NodeTimeoutError("Stage 'cmo_query_node' timed out across providers: nim: timed out")
+
+    llm = FakeLLMClient(handlers={"cmo_query_node": cmo_query_always_times_out})
+    events = list(
+        run_board_evaluation(
+            _brief(budget_usd=5000.0),
+            llm_client=llm,
+            search_client=_ok_search(),
+        )
+    )
+    final_state = events[-1].state_snapshot
+    assert final_state["run_status"] == "INCOMPLETE"
+    cmo_fail = next(
+        ev for ev in final_state["node_events"] if ev.node_name == "cmo_node" and ev.status == "FAILED"
+    )
+    assert "nim: timed out" in (cmo_fail.error_detail or "")
+    assert "Retry fallback failed:" in (cmo_fail.error_detail or "")
+
